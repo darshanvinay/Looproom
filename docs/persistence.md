@@ -1,33 +1,61 @@
-# Project persistence (milestone 5)
+# Projects and persistence
 
-Projects are kept in the browser's local storage.
+Projects are kept in the browser's local storage. Each has its own id, name,
+autosave and last save.
 
 ## Behaviour
 
-- **Autosave** writes the working copy 500 ms after the last change, and at
-  once when the page is hidden or closed. A refresh restores it.
-- **Save** keeps a separate snapshot. **Load** goes back to it, after asking if
-  that would discard changes. There is one snapshot; saving replaces it.
-- **On startup** the app opens the autosave, else the snapshot, else a new
-  project. Unreadable data never stops it from opening: the user gets a notice,
-  and an unreadable autosave is copied to the `recovery` slot before anything
-  overwrites it.
-- If storage is full or blocked, the app keeps working and says that saving failed.
+- **Autosave** writes the open project's working copy 500 ms after the last
+  change, and at once when the page is hidden or closed. A refresh restores it.
+- **Save** keeps a separate version. The first save asks for a name. **Go back
+  to last save** drops the changes since.
+- **Save as** continues in a new project; the first one goes back to its own last
+  save. **Duplicate** does too, but the first keeps its unsaved changes.
+- **New** and **Open** ask Save, Don't save or Cancel if there are unsaved
+  changes. Zoom, cursor and selection don't count as changes.
+- **Discarded work** is kept as one recovery copy per project, offered under
+  File, Open project. Of projects that were never saved, only the last one
+  discarded is kept.
+- **A new project** isn't stored until it's edited, saved or renamed.
+- **On startup** the app opens the project this tab had open, else the one opened
+  last in any tab, else a new one. Unreadable data never stops it from opening.
+- **Two tabs** on one project: the second one is warned. The last edit wins.
+- If storage is full or blocked, the app keeps working, says that saving failed,
+  and asks before the page is closed.
+- **Deleting an imported sound** names the other projects that use it.
 
 ## Layers
 
 ```
-useProjectPersistence   React: autosave timing, Save / Load, messages
+useProjectPersistence   React: autosave timing, File commands, messages
+        │        └───── ProjectDialogs    asks for a name, a project, or save / don't save
         │
-projectStorage          load, save, restore on startup; fallbacks
+projectLibrary          create, open, discard, recover, import the old single project
         │        └───── projectDocument   ProjectState <-> versioned JSON, validation (pure)
         │
-ProjectStore            read(slot) / write(slot, text)
+ProjectStore            list, read and write by project id and slot
         └── createLocalProjectStore       the only code that touches localStorage
+
+useOpenElsewhere        a browser lock per project, to notice a second tab
 ```
 
-All in `src/project/persistence/`. `App` creates the store and restores the
-project; `Workspace` receives both.
+All in `src/project/persistence/`, except the dialogs. `App` creates the store
+and opens the last project. Every project opened gets a new `Workspace` (by React
+key), so no state, waiting autosave included, can reach another project. Save as
+and Duplicate only change the identity, and stay in the same workspace.
+
+## Storage keys
+
+```
+looproom:projects:<id>:info       name and dates
+looproom:projects:<id>:autosave   working copy; absent right after a save
+looproom:projects:<id>:saved      last save
+looproom:projects:<id>:recovery   discarded or unreadable work
+looproom:last-project             also in sessionStorage, per tab
+looproom:project:<slot>           the single project of older versions
+```
+
+The old keys are imported once, as "My project", and never changed.
 
 ## Saved format
 
@@ -62,5 +90,6 @@ handle a page that closes mid-write, which local storage doesn't have to.
 
 ## Limits
 
-- One project, in one browser. Named projects would need a project id in the store.
-- Two open tabs share the autosave; the last one edited wins.
+- Projects stay in one browser. There is no export to a file, which would also
+  have to pack the imported sounds.
+- Projects can't be deleted yet.

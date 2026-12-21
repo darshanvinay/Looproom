@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SYNTH_PRESETS } from '../../engine';
 import { createInstrument, withSound } from '../../sounds/sound';
 import { createInitialProject, projectReducer, type ProjectAction, type ProjectState } from '../projectState';
-import { PROJECT_VERSION, deserializeProject, hasSameContent, serializeProject } from './projectDocument';
+import { PROJECT_VERSION, contentOf, deserializeProject, serializeProject } from './projectDocument';
 
 const run = (actions: ProjectAction[], from = createInitialProject()) => actions.reduce(projectReducer, from);
 const sequencer = (action: Extract<ProjectAction, { type: 'sequencer' }>['action']): ProjectAction => ({ type: 'sequencer', action });
@@ -121,7 +121,7 @@ describe('round trip', () => {
       if (i % 20 === 0) {
         const loaded = load(serializeProject(state));
         expect(loaded).toEqual(withoutTransient(state));
-        expect(hasSameContent(loaded, state)).toBe(true);
+        expect(contentOf(loaded)).toBe(contentOf(state));
       }
     }
     // The run did cover songs with clips, on added tracks too.
@@ -151,10 +151,10 @@ describe('instruments', () => {
   });
 });
 
-describe('hasSameContent', () => {
+describe('contentOf', () => {
   it('ignores view settings but not music', () => {
-    expect(hasSameContent(song, run([arrangement({ type: 'setBarWidth', barWidth: 24 })], song))).toBe(true);
-    expect(hasSameContent(song, run([sequencer({ type: 'setBpm', bpm: 94 })], song))).toBe(false);
+    expect(contentOf(run([arrangement({ type: 'setBarWidth', barWidth: 24 })], song))).toBe(contentOf(song));
+    expect(contentOf(run([sequencer({ type: 'setBpm', bpm: 94 })], song))).not.toBe(contentOf(song));
   });
 });
 
