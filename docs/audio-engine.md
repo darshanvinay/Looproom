@@ -74,10 +74,10 @@ src/
     ticker.ts                Ticker interface; Worker-based and setInterval versions.
     tickWorker.ts            The worker that posts a message every 25 ms.
     pattern.ts               Step pattern data type and "who plays on step N".
+    playhead.ts              Which scheduled step is audible at a given audio time.
     timing.ts                BPM ↔ seconds math.
     testing/fakes.ts         Hand-written Web Audio fakes for tests.
     *.test.ts                Vitest tests, next to the code they test.
-  demo/EngineDemo.tsx        Throwaway test bench page (not the real UI).
   main.tsx, index.css        Vite/Tailwind entry.
 scripts/generate-samples.mjs Synthesizes public/samples/*.wav (no third-party audio).
 ```
@@ -115,7 +115,7 @@ pending (a generation counter), so a fast Play/Stop never leaves it playing.
 (they are single-use by spec) and a small gain node. `VoiceSet` tracks them,
 disconnects both on `ended`, and on `stop()` stops and disconnects everything,
 including hits scheduled in the future. `dispose()` tears down instruments,
-the metronome, the master bus, the worker and the context. The demo's React
+the metronome, the master bus, the worker and the context. The app's React
 `useEffect` cleanup calls `dispose()`; under StrictMode's double mount you can
 see the first context reach `closed`.
 
@@ -126,6 +126,12 @@ in `SampleLoadError` with the URL and cause.
 
 **Volume changes are smoothed.** Setting `gain.value` while audio plays
 causes a click; `setTargetAtTime` glides over ~10 ms instead.
+
+**The playhead is the audible step, not the scheduled one.** Steps are
+scheduled up to ~100 ms early, so the engine records each step's exact audio
+time (`PlayheadTracker`) and `engine.playheadStep` returns the step whose time
+has most recently passed on the audio clock. The UI polls it once per
+animation frame. Added in milestone 2.
 
 **The metronome is just buffers.** Clicks are rendered once into two
 `AudioBuffer`s (880 Hz, and 1760 Hz for the bar accent) and played through
@@ -141,9 +147,6 @@ the same `VoiceSet` as samples. No per-click oscillator/envelope graph.
   scheduler emits `(step, time)` and the engine decides what plays (a piano
   roll or arrangement becomes another source of events for a step window);
   `Pattern` is data (collaboration syncs data, not audio nodes).
-- **Playhead/UI sync.** The UI will need to know which step is audible
-  *now*, which differs from the step being scheduled. That's best designed
-  together with the step grid UI.
 - **Swing, pitch, velocity, sample start offsets.** Easy to add later at
   `Instrument.trigger(time, gain)`.
 
@@ -164,4 +167,4 @@ control time precisely. What's covered:
   during pending resume, volume, shared buffers, full dispose
 
 What the tests can't prove is how it *sounds*. Run `npm run dev` and use the
-test bench for that.
+sequencer for that.

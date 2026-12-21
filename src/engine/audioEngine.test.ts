@@ -115,6 +115,31 @@ describe('AudioEngine', () => {
     expect(startTimes()[1]! - startTimes()[0]!).toBeCloseTo(0.25, 12); // 60 BPM sixteenths
   });
 
+  it('reports the audible step as the playhead, wrapped to the pattern', async () => {
+    engine.setPattern({ length: 4, tracks: {} });
+    expect(engine.playheadStep).toBeNull();
+    context.currentTime = 1;
+    await engine.start();
+    const t0 = 1 + START_DELAY_SECONDS;
+    // Step 0 is already scheduled but not yet audible.
+    expect(engine.playheadStep).toBeNull();
+    const advanceTo = (time: number) => {
+      while (context.currentTime < time) {
+        context.currentTime += 0.025;
+        ticker.fire();
+      }
+      context.currentTime = time;
+    };
+    advanceTo(t0 + 0.01);
+    expect(engine.playheadStep).toBe(0);
+    advanceTo(t0 + 0.125 * 3 + 0.01);
+    expect(engine.playheadStep).toBe(3);
+    advanceTo(t0 + 0.125 * 5 + 0.01);
+    expect(engine.playheadStep).toBe(1); // step 5 wraps to 1
+    engine.stop();
+    expect(engine.playheadStep).toBeNull();
+  });
+
   it('dispose() tears down the graph, the ticker and the context', async () => {
     await engine.loadInstrument('kick', '/kick.wav');
     await engine.start();

@@ -1,6 +1,7 @@
 import { AudioContextManager, type ContextState } from './audioContextManager';
 import { Instrument } from './instrument';
 import { Metronome } from './metronome';
+import { PlayheadTracker } from './playhead';
 import { instrumentsAtStep, type InstrumentId, type Pattern } from './pattern';
 import { SampleLibrary } from './sampleLibrary';
 import { LookaheadScheduler } from './scheduler';
@@ -49,6 +50,7 @@ export class AudioEngine {
   private readonly scheduler: LookaheadScheduler;
   private readonly ticker: Ticker;
   private readonly instruments = new Map<InstrumentId, Instrument>();
+  private readonly playhead = new PlayheadTracker();
 
   private pattern: Pattern = { length: 16, tracks: {} };
   private currentBpm: number;
@@ -177,6 +179,18 @@ export class AudioEngine {
   }
 
   /**
+   * The pattern step audible right now (0 .. pattern.length - 1), or null
+   * when stopped or before the first step sounds. Steps are scheduled ahead
+   * of time, so this lags the scheduler on purpose. Cheap enough to poll
+   * every animation frame.
+   */
+  get playheadStep(): number | null {
+    if (!this.isPlaying) return null;
+    const step = this.playhead.stepAt(this.context.currentTime);
+    return step === null ? null : step % this.pattern.length;
+  }
+
+  /**
    * Start playback from step 0. Call from a user gesture handler so the
    * AudioContext can be resumed under autoplay rules.
    */
@@ -194,6 +208,7 @@ export class AudioEngine {
   stop(): void {
     this.transportGeneration++;
     this.scheduler.stop();
+    this.playhead.clear();
     for (const instrument of this.instruments.values()) instrument.stopAll();
     this.metronome.stopAll();
   }
@@ -215,6 +230,7 @@ export class AudioEngine {
   // ── Internals ───────────────────────────────────────────────────────
 
   private handleStep(step: number, time: number): void {
+    this.playhead.record(step, time);
     for (const id of instrumentsAtStep(this.pattern, step)) {
       this.instruments.get(id)?.trigger(time);
     }
