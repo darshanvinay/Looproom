@@ -7,8 +7,8 @@ Tailwind CSS and the Web Audio API.
 of the arrangement timeline (milestone 4), piano roll (milestone 3), drum
 sequencer (milestone 2) and audio engine (milestone 1). See [docs/audio-engine.md](docs/audio-engine.md),
 [docs/sequencer.md](docs/sequencer.md), [docs/piano-roll.md](docs/piano-roll.md),
-[docs/arrangement.md](docs/arrangement.md), [docs/persistence.md](docs/persistence.md)
-and [docs/layout.md](docs/layout.md).
+[docs/arrangement.md](docs/arrangement.md), [docs/persistence.md](docs/persistence.md),
+[docs/layout.md](docs/layout.md) and [docs/sound-library.md](docs/sound-library.md).
 
 ## Getting started
 

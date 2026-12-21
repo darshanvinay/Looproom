@@ -36,6 +36,7 @@ src/project/
   Toolbar.tsx         Everything in the top bar
   TempoField.tsx      BPM box
   Browser.tsx         Patterns and sounds; drag a pattern to its track
+  ImportedSounds.tsx  The user's own sounds, see sound-library.md
   EditorWindow.tsx    Frame around an editor: title, tools, expand, close
 src/mixer/Mixer.tsx   Volume strips
 src/ui/               Knob, Menu, MuteLight, SoundPanel, icons, shared classes
@@ -47,4 +48,4 @@ colours, so the look can be changed in one place.
 
 ## Not built yet
 
-Changing a sound (`SoundPanel` shows the current one), your own drum packs, and in the mixer: level meters, master volume and per-drum mute.
+Changing a sound (`SoundPanel` shows the current one), using imported sounds in a project, and in the mixer: level meters, master volume and per-drum mute.

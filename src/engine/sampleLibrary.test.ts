@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { SampleLibrary, SampleLoadError, type AudioDecoder } from './sampleLibrary';
+import { SampleLibrary, SampleLoadError, assetUrl, type AudioDecoder } from './sampleLibrary';
 
 function okResponse(bytes = 8): Response {
   return new Response(new ArrayBuffer(bytes), { status: 200 });
@@ -77,5 +77,38 @@ describe('SampleLibrary', () => {
     expect(library.has('/kick.wav')).toBe(false);
     await library.load('/kick.wav');
     expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  describe('imported sounds', () => {
+    const noFetch = vi.fn(async () => okResponse());
+
+    it('reads them through the reader, never the network, and shares and caches them', async () => {
+      const { decoder, decodeAudioData } = makeDecoder();
+      const readAsset = vi.fn(async (_id: string) => new ArrayBuffer(20));
+      const library = new SampleLibrary(decoder, noFetch, readAsset);
+      const [a, b] = await Promise.all([library.load(assetUrl('abc')), library.load(assetUrl('abc'))]);
+      expect(a).toEqual({ bytes: 20 });
+      expect(b).toBe(a);
+      expect(await library.load(assetUrl('abc'))).toBe(a);
+      expect(readAsset.mock.calls).toEqual([['abc']]);
+      expect(decodeAudioData).toHaveBeenCalledTimes(1);
+      expect(noFetch).not.toHaveBeenCalled();
+    });
+
+    it('reports a missing sound as SampleLoadError, and recovers once it is back', async () => {
+      const readAsset = vi
+        .fn(async (_id: string) => new ArrayBuffer(20))
+        .mockRejectedValueOnce(new Error('gone'));
+      const library = new SampleLibrary(makeDecoder().decoder, noFetch, readAsset);
+      const error = await library.load(assetUrl('abc')).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(SampleLoadError);
+      expect((error as SampleLoadError).cause).toEqual(new Error('gone'));
+      await expect(library.load(assetUrl('abc'))).resolves.toEqual({ bytes: 20 });
+    });
+
+    it('fails clearly when no reader was given', async () => {
+      const library = new SampleLibrary(makeDecoder().decoder, noFetch);
+      await expect(library.load(assetUrl('abc'))).rejects.toThrow(SampleLoadError);
+    });
   });
 });

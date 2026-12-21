@@ -4,7 +4,9 @@ import { arrangementEnd, freeTrackAt, newClipId, type ArrangementAction } from '
 import { snapFloor } from '../arrangement/geometry';
 import { usePlaybackEnd, type ArrangementEngine } from '../arrangement/useArrangementEngine';
 import { useClipCommands } from '../arrangement/useClipCommands';
-import type { AudioEngine, PlaybackMode, TrackSource } from '../engine';
+import type { AssetLibrary } from '../assets/assetLibrary';
+import { useAssets } from '../assets/useAssets';
+import { assetUrl, type AudioEngine, type PlaybackMode, type TrackSource } from '../engine';
 import { Mixer } from '../mixer/Mixer';
 import { PianoRoll, PianoRollTools } from '../pianoRoll/PianoRoll';
 import type { PianoRollAction } from '../pianoRoll/pianoRollState';
@@ -51,7 +53,7 @@ const EDITOR_FOR: Record<TrackSource, 'channelRack' | 'pianoRoll'> = { drums: 'c
 
 export type WorkspaceEngine = ProjectEngine &
   ArrangementEngine &
-  Pick<AudioEngine, 'setPlaybackMode' | 'setMetronomeEnabled'>;
+  Pick<AudioEngine, 'setPlaybackMode' | 'setMetronomeEnabled' | 'previewSample' | 'stopPreview' | 'unloadSample'>;
 
 /**
  * Clicking a button with the mouse doesn't focus it, so Space keeps meaning
@@ -67,16 +69,19 @@ function keepSpaceForTransport(e: MouseEvent) {
 interface WorkspaceProps {
   engine: WorkspaceEngine;
   store: ProjectStore;
+  /** The user's imported sounds. */
+  assetLibrary: AssetLibrary;
   /** What to start with. Read once, on mount. */
   restored: RestoredProject;
 }
 
 /** Owns the project. The playlist is always there; one editor at a time opens under it. */
-export function Workspace({ engine, store, restored }: WorkspaceProps) {
+export function Workspace({ engine, store, assetLibrary, restored }: WorkspaceProps) {
   const [project, dispatch] = useReducer(projectReducer, restored.project);
   // Remounts the windows after a load, so none keeps state from the previous project.
   const [loadCount, setLoadCount] = useState(0);
   useProjectSync(engine, project);
+  const assets = useAssets(assetLibrary);
 
   const [mode, setMode] = useState<PlaybackMode>('song');
   const [editor, setEditor] = useState<EditorId | null>(null);
@@ -266,6 +271,12 @@ export function Workspace({ engine, store, restored }: WorkspaceProps) {
           onAddClip={addClip}
           onPreviewInstrument={(id) => void engine.previewInstrument(id)}
           onPreviewSynth={() => void engine.previewNote(60)}
+          assets={assets}
+          onPreviewAsset={({ id }) => engine.previewSample(assetUrl(id))}
+          onAssetRemoved={({ id }) => {
+            engine.stopPreview();
+            engine.unloadSample(assetUrl(id));
+          }}
         />
         <main key={loadCount} className="flex min-w-0 flex-1 flex-col">
           <div

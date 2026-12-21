@@ -1,8 +1,13 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { patternDragType } from '../arrangement/patternDrag';
 import { TRACK_STYLES } from '../arrangement/trackStyles';
+import type { AssetMetadata } from '../assets/asset';
+import { filesFromDrop } from '../assets/importFiles';
+import type { Assets } from '../assets/useAssets';
 import { INSTRUMENTS } from '../sequencer/instruments';
 import { FOCUS } from '../ui/styles';
+import { Folder, ROW } from './BrowserFolder';
+import { ImportedSounds, type PreviewState } from './ImportedSounds';
 import type { LibraryPattern } from './projectState';
 
 interface BrowserProps {
@@ -13,11 +18,15 @@ interface BrowserProps {
   onAddClip: (pattern: LibraryPattern) => void;
   onPreviewInstrument: (id: string) => void;
   onPreviewSynth: () => void;
+  assets: Assets;
+  /** Rejects if the sound can't be loaded. */
+  onPreviewAsset: (asset: AssetMetadata) => Promise<void>;
+  onAssetRemoved: (asset: AssetMetadata) => void;
 }
 
-const ROW = `flex h-[26px] w-full items-center gap-2 rounded-sm pr-2 pl-7 text-left hover:bg-raised ${FOCUS}`;
+const hasFiles = (e: { dataTransfer: DataTransfer | null }) => e.dataTransfer?.types.includes('Files') ?? false;
 
-/** The left panel: this project's patterns and the sounds that come with the app. */
+/** The left panel: this project's patterns the sounds that come with the app, and the user's own. */
 export function Browser({
   patterns,
   currentPatternId,
@@ -25,14 +34,58 @@ export function Browser({
   onAddClip,
   onPreviewInstrument,
   onPreviewSynth,
+  assets,
+  onPreviewAsset,
+  onAssetRemoved,
 }: BrowserProps) {
   const [search, setSearch] = useState('');
+  const [preview, setPreview] = useState<PreviewState>(null);
+  const latestPreview = useRef(0);
+  const [dropping, setDropping] = useState(false);
+  useMissedDropGuard();
+
+  const previewAsset = async (asset: AssetMetadata) => {
+    const request = ++latestPreview.current;
+    const report = (state: PreviewState) => {
+      if (request === latestPreview.current) setPreview(state);
+    };
+    report({ id: asset.id, status: 'loading' });
+    try {
+      await onPreviewAsset(asset);
+      report(null);
+    } catch (error) {
+      console.warn('Looproom: could not play an imported sound', error);
+      report({ id: asset.id, status: 'failed' });
+    }
+  };
+
+  const onDragOver = (e: DragEvent) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    setDropping(true);
+  };
+  const onDrop = (e: DragEvent) => {
+    setDropping(false);
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    void assets.importFiles(filesFromDrop(e.dataTransfer));
+  };
+
   const matches = (name: string) => name.toLowerCase().includes(search.trim().toLowerCase());
   const shownPatterns = patterns.filter((p) => matches(p.name));
   const shownDrums = INSTRUMENTS.filter((i) => matches(i.label));
 
   return (
-    <aside aria-label="Browser" className="flex w-54 shrink-0 flex-col border-r-2 border-edge bg-panel max-lg:hidden">
+    <aside
+      aria-label="Browser"
+      className={`flex w-54 shrink-0 flex-col border-r-2 border-edge bg-panel max-lg:hidden ${dropping ? 'outline-2 -outline-offset-2 outline-accent' : ''}`}
+      onDragOver={onDragOver}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false);
+      }}
+      onDrop={onDrop}
+    >
       <h2 className="flex h-8 shrink-0 items-center bg-bar px-2.5 font-semibold">Browser</h2>
       <div className="p-2">
         <input
@@ -75,43 +128,45 @@ export function Browser({
             </div>
           ))}
         </Folder>
-        <Folder name="Drums" count={shownDrums.length}>
-          {shownDrums.map(({ id, label }) => (
-            <button key={id} type="button" className={ROW} title={`Hear ${label}`} onClick={() => onPreviewInstrument(id)}>
-              {label}
-            </button>
-          ))}
-        </Folder>
-        <Folder name="Synths" count={matches('Synth') ? 1 : 0}>
+        <Folder name="Instruments" count={matches('Synth') ? 1 : 0}>
           {matches('Synth') && (
             <button type="button" className={ROW} title="Hear Synth" onClick={onPreviewSynth}>
               Synth
             </button>
           )}
         </Folder>
-        <Folder name="My drum packs" count={0}>
-          <p className="mx-2 mt-1 ml-7 rounded border border-dashed border-raised-hi p-2 text-[13px] leading-4 text-quiet">
-            Coming later: your own drum packs and sounds.
-          </p>
+        <Folder name="Samples" count={shownDrums.length}>
+          {shownDrums.map(({ id, label }) => (
+            <button key={id} type="button" className={ROW} title={`Hear ${label}`} onClick={() => onPreviewInstrument(id)}>
+              {label}
+            </button>
+          ))}
         </Folder>
+        <ImportedSounds
+          assets={assets}
+          search={search}
+          preview={preview}
+          onPreview={(asset) => void previewAsset(asset)}
+          onRemoved={onAssetRemoved}
+        />
       </div>
     </aside>
   );
 }
 
-function Folder({ name, count, children }: { name: string; count: number; children: ReactNode }) {
-  return (
-    <details open className="group/folder">
-      <summary
-        className={`flex h-[26px] cursor-pointer list-none items-center gap-2 rounded-sm px-2 font-semibold hover:bg-raised ${FOCUS}`}
-      >
-        <span aria-hidden className="grid h-3 w-3 place-items-center text-xs leading-none text-quiet transition-transform group-open/folder:rotate-90">
-          ▸
-        </span>
-        {name}
-        {count > 0 && <span className="ml-auto text-xs font-normal text-quiet">{count}</span>}
-      </summary>
-      {children}
-    </details>
-  );
+/** Dropping a file beside the browser panel would make the page navigate to that file. */
+function useMissedDropGuard() {
+  useEffect(() => {
+    const ignore = (e: globalThis.DragEvent) => {
+      if (e.defaultPrevented || !hasFiles(e)) return;
+      e.preventDefault();
+      e.dataTransfer!.dropEffect = 'none';
+    };
+    window.addEventListener('dragover', ignore);
+    window.addEventListener('drop', ignore);
+    return () => {
+      window.removeEventListener('dragover', ignore);
+      window.removeEventListener('drop', ignore);
+    };
+  }, []);
 }

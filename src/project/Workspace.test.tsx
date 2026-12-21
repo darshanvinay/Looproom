@@ -2,6 +2,8 @@
 import { TRACK_HEIGHT } from '../arrangement/geometry';
 import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AssetLibrary } from '../assets/assetLibrary';
+import { createMemoryAssetStore, wavFile } from '../assets/testing/memoryAssetStore';
 import type { LoopRange, PlaybackMode, Song } from '../engine';
 import { CELL_WIDTH, topOfPitch } from '../pianoRoll/geometry';
 import { serializeProject } from './persistence/projectDocument';
@@ -46,21 +48,35 @@ function createFakeEngine() {
     setMelodyVolume: vi.fn(),
     previewNote: vi.fn(async () => {}),
     setMetronomeEnabled: vi.fn(),
+    previewSample: vi.fn(async (_url: string) => {}),
+    stopPreview: vi.fn(),
+    unloadSample: vi.fn(),
   };
   return engine;
 }
 
 let engine: ReturnType<typeof createFakeEngine>;
 let store: ReturnType<typeof createMemoryStore>;
+let assetStore: ReturnType<typeof createMemoryAssetStore>;
 
 /** Open the app on whatever is in the store, as a page load does. */
 async function open() {
   engine = createFakeEngine();
   const restored = await restoreProject(store);
-  render(<Workspace engine={engine as unknown as WorkspaceEngine} store={store} restored={restored} />);
+  const assetLibrary = new AssetLibrary(assetStore, {});
+  render(
+    <Workspace
+      engine={engine as unknown as WorkspaceEngine}
+      store={store}
+      assetLibrary={assetLibrary}
+      restored={restored}
+    />,
+  );
+  await act(async () => {}); // the list of imported sounds arrives
 }
 beforeEach(async () => {
   store = createMemoryStore();
+  assetStore = createMemoryAssetStore();
   await open();
 });
 afterEach(() => {
@@ -549,5 +565,69 @@ describe('Workspace', () => {
       expect(engine.bpm).toBe(77);
       expect(screen.getByText(/Opened your last saved project/)).toBeTruthy();
     });
+  });
+});
+
+describe('Imported sounds', () => {
+  const pick = async (...files: File[]) => {
+    await act(async () => void fireEvent.change(screen.getByLabelText('Sound files to import'), { target: { files } }));
+    await vi.waitFor(() => expect(screen.queryByText(/^(Importing|Reading)/)).toBeNull());
+  };
+  const search = (value: string) => fireEvent.change(screen.getByLabelText('Search the browser'), { target: { value } });
+
+  it('imports files, reports problems, and keeps the sounds after a reload', async () => {
+    await pick(wavFile('Deep 808.wav'), wavFile('Vox.wav'), new File(['hello'], 'fake.wav'));
+    screen.getByText('2 added, 1 not imported.');
+    screen.getByText(/fake\.wav: This is not a WAV or MP3 file/);
+    cleanup();
+    await open();
+    click('808s');
+    button('Deep 808');
+  });
+
+  it('previews a sound, and says so when it cannot be played', async () => {
+    await pick(wavFile('Kick.wav', 'a'));
+    const [id] = assetStore.metadata.keys();
+    search('kick.wav'); // names have no extension
+    screen.getByText('No imported sounds match.');
+    search('kicks'); // the type
+    const row = () => screen.getByTitle(/^Hear Kick \(Kick\.wav/);
+    await act(async () => void fireEvent.click(row()));
+    expect(engine.previewSample).toHaveBeenCalledWith(`asset:${id}`);
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    engine.previewSample.mockRejectedValueOnce(new Error('damaged'));
+    await act(async () => void fireEvent.click(row()));
+    expect(screen.getByRole('alert').textContent).toMatch(/can't be played/);
+  });
+
+  it('renames and deletes a sound', async () => {
+    await pick(wavFile('Vox.wav'));
+    click('Vocals');
+    click('Rename Vox');
+    const field = screen.getByLabelText('New name for Vox');
+    fireEvent.change(field, { target: { value: 'Ad lib' } });
+    await act(async () => void fireEvent.keyDown(field, { key: 'Enter' }));
+    const id = [...assetStore.metadata.values()].find((a) => a.name === 'Ad lib')!.id;
+
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+    await act(async () => click('Delete Ad lib'));
+    expect(assetStore.audio.size).toBe(1);
+    await act(async () => click('Delete Ad lib'));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(assetStore.audio.size).toBe(0);
+    expect(engine.unloadSample).toHaveBeenCalledWith(`asset:${id}`);
+    screen.getByText(/^Drop WAV or MP3 files/);
+  });
+
+  it('offers a retry when storage cannot be opened', async () => {
+    cleanup();
+    assetStore.state.failure = 'unavailable';
+    await open();
+    screen.getByText(/could not be opened/);
+    assetStore.state.failure = null;
+    await act(async () => click('Try again'));
+    screen.getByText(/^Drop WAV or MP3 files/);
   });
 });

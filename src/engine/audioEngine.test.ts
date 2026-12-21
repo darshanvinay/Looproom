@@ -150,6 +150,57 @@ describe('AudioEngine', () => {
     await expect(engine.start()).rejects.toThrow(/disposed/);
   });
 
+  describe('sample preview', () => {
+    const readAsset = vi.fn(async (_id: string) => new ArrayBuffer(12));
+    beforeEach(() => {
+      readAsset.mockClear();
+      engine = new AudioEngine({ createContext: () => context.asReal(), createTicker: () => ticker, readAsset });
+      context.currentTime = 3;
+    });
+
+    it('plays an imported sound now, unlocks audio and cleans up after it', async () => {
+      await engine.previewSample('asset:abc', 0.5);
+      expect(readAsset).toHaveBeenCalledWith('abc');
+      expect(engine.contextState).toBe('running');
+      expect(engine.isPlaying).toBe(false);
+      const [source] = context.sources;
+      expect(source!.startTime).toBe(3);
+      expect(context.gains.at(-1)!.gain.value).toBe(0.5);
+      source!.finish();
+      expect(source!.isConnected).toBe(false);
+      expect(context.gains.at(-1)!.isConnected).toBe(false);
+    });
+
+    it('replaces the previous preview, even one still loading', async () => {
+      await engine.previewSample('asset:a');
+      const slow = engine.previewSample('asset:b');
+      await Promise.all([slow, engine.previewSample('asset:c')]);
+      expect(context.sources).toHaveLength(2); // a, then c; b never sounded
+      expect(context.sources[0]).toMatchObject({ stopped: true, isConnected: false });
+      expect(context.sources[1]!.stopped).toBe(false);
+    });
+
+    it('stop() silences a preview, or cancels one that is loading', async () => {
+      await engine.previewSample('asset:a');
+      const loading = engine.previewSample('asset:b');
+      engine.stop();
+      await loading;
+      expect(context.sources).toHaveLength(1);
+      expect(context.sources[0]!.isConnected).toBe(false);
+    });
+
+    it('loads an imported sound into an instrument like any other sample', async () => {
+      await engine.loadInstrument('kick', 'asset:abc');
+      await engine.previewInstrument('kick');
+      await engine.previewSample('asset:abc');
+      expect(readAsset).toHaveBeenCalledTimes(1); // decoded once, shared
+      expect(context.sources).toHaveLength(2);
+      engine.unloadSample('asset:abc');
+      await engine.previewSample('asset:abc');
+      expect(readAsset).toHaveBeenCalledTimes(2);
+    });
+  });
+
   describe('melody', () => {
     const advance = (seconds: number) => {
       const end = context.currentTime + seconds;

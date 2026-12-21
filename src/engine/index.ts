@@ -8,7 +8,7 @@ export {
   type InstrumentId,
   type Pattern,
 } from './pattern';
-export { SampleLoadError } from './sampleLibrary';
+export { SampleLoadError, assetUrl, type AssetReader } from './sampleLibrary';
 export { MIN_BPM, MAX_BPM } from './timing';
 export {
   MAX_VELOCITY,

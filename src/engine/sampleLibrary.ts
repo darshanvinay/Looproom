@@ -8,7 +8,20 @@
  * - Concurrent requests for the same URL share one in-flight promise, so
  *   two instruments using the same kick don't download it twice.
  * - Failed loads are not cached, so a retry can succeed.
+ * - Sounds the user imported have `asset:<id>` addresses. Their bytes come from
+ *   the `readAsset` function the app passes in, so the engine doesn't know
+ *   where they are stored; everything above applies to them unchanged.
  */
+
+const ASSET_SCHEME = 'asset:';
+
+/** The address to load an imported sound by, anywhere a sample URL is accepted. */
+export function assetUrl(id: string): string {
+  return ASSET_SCHEME + id;
+}
+
+/** Returns an imported sound's file contents. Rejects if it is missing. */
+export type AssetReader = (id: string) => Promise<ArrayBuffer>;
 
 export class SampleLoadError extends Error {
   constructor(
@@ -30,13 +43,14 @@ export class SampleLibrary {
   constructor(
     private readonly decoder: AudioDecoder,
     private readonly fetchFn: typeof fetch = (...args) => fetch(...args),
+    private readonly readAsset?: AssetReader,
   ) {}
 
   load(url: string): Promise<AudioBuffer> {
     const cached = this.cache.get(url);
     if (cached) return cached;
 
-    const promise = this.fetchAndDecode(url);
+    const promise = this.readAndDecode(url);
     this.cache.set(url, promise);
     // On failure, forget the promise so the next load() retries. Only delete
     // if it is still *our* promise (remove() + load() may have replaced it).
@@ -62,7 +76,26 @@ export class SampleLibrary {
     this.cache.clear();
   }
 
-  private async fetchAndDecode(url: string): Promise<AudioBuffer> {
+  private async readAndDecode(url: string): Promise<AudioBuffer> {
+    const data = url.startsWith(ASSET_SCHEME) ? await this.readLocal(url) : await this.fetchRemote(url);
+    try {
+      // Use the promise form; the callback form is legacy.
+      return await this.decoder.decodeAudioData(data);
+    } catch (cause) {
+      throw new SampleLoadError(url, 'could not decode audio data', { cause });
+    }
+  }
+
+  private async readLocal(url: string): Promise<ArrayBuffer> {
+    if (!this.readAsset) throw new SampleLoadError(url, 'imported sounds are not available');
+    try {
+      return await this.readAsset(url.slice(ASSET_SCHEME.length));
+    } catch (cause) {
+      throw new SampleLoadError(url, 'the imported sound could not be read', { cause });
+    }
+  }
+
+  private async fetchRemote(url: string): Promise<ArrayBuffer> {
     let response: Response;
     try {
       response = await this.fetchFn(url);
@@ -72,12 +105,6 @@ export class SampleLibrary {
     if (!response.ok) {
       throw new SampleLoadError(url, `HTTP ${response.status}`);
     }
-    const data = await response.arrayBuffer();
-    try {
-      // Use the promise form; the callback form is legacy.
-      return await this.decoder.decodeAudioData(data);
-    } catch (cause) {
-      throw new SampleLoadError(url, 'could not decode audio data', { cause });
-    }
+    return response.arrayBuffer();
   }
 }

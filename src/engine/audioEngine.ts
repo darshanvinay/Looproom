@@ -4,7 +4,7 @@ import { Metronome } from './metronome';
 import { createEmptyClip, notesAtStep, type MelodyClip } from './melody';
 import { PlayheadTracker } from './playhead';
 import { instrumentsAtStep, type InstrumentId, type Pattern } from './pattern';
-import { SampleLibrary } from './sampleLibrary';
+import { SampleLibrary, type AssetReader } from './sampleLibrary';
 import { LookaheadScheduler } from './scheduler';
 import {
   advancePosition,
@@ -18,6 +18,7 @@ import { Synth } from './synth';
 import { createDefaultTicker, type Ticker } from './ticker';
 import { clampBpm, secondsPerStep } from './timing';
 import { TrackBus } from './trackBus';
+import { VoiceSet } from './voices';
 
 /**
  * The engine's public face. It wires the modules together and is the only
@@ -42,6 +43,8 @@ export interface AudioEngineOptions {
   bpm?: number;
   /** Grid resolution. 4 = sixteenth notes. Fixed for the engine's lifetime. */
   stepsPerBeat?: number;
+  /** Reads sounds the user imported, for `asset:` addresses. Without it, loading one fails. */
+  readAsset?: AssetReader;
   /** Injection points, mainly for tests. */
   createContext?: () => AudioContext;
   createTicker?: () => Ticker;
@@ -67,6 +70,8 @@ export class AudioEngine {
   private readonly context: AudioContext;
   private readonly master: GainNode;
   private readonly metronome: Metronome;
+  /** Sounds being auditioned. They skip the track buses, so a muted track doesn't silence them. */
+  private readonly previews: VoiceSet;
   private readonly drumsBus: TrackBus;
   /** Plays the open melody in pattern mode, and previews. Not affected by any track's mix. */
   private readonly synth: Synth;
@@ -93,6 +98,8 @@ export class AudioEngine {
 
   /** Incremented by stop(); lets an in-flight start() notice it was cancelled. */
   private transportGeneration = 0;
+  /** Incremented by each sample preview and by stopPreview(), so a slow load can't play late. */
+  private previewGeneration = 0;
   private disposed = false;
 
   constructor(options: AudioEngineOptions = {}) {
@@ -106,7 +113,8 @@ export class AudioEngine {
     this.master = this.context.createGain();
     this.master.connect(this.context.destination);
 
-    this.samples = new SampleLibrary(this.context);
+    this.samples = new SampleLibrary(this.context, undefined, options.readAsset);
+    this.previews = new VoiceSet(this.context, this.master);
     this.metronome = new Metronome(this.context, this.master);
     this.drumsBus = new TrackBus(this.context, this.master);
     this.synth = new Synth(this.context, this.master);
@@ -185,6 +193,30 @@ export class AudioEngine {
     const instrument = this.requireInstrument(id);
     await this.contextManager.resume();
     instrument.trigger(this.context.currentTime);
+  }
+
+  /**
+   * Play any sample once, right now, without making it an instrument. A new
+   * preview replaces the one before it. Rejects with SampleLoadError if the
+   * sample can't be loaded. Also unlocks audio.
+   */
+  async previewSample(url: string, gain = 1): Promise<void> {
+    this.assertNotDisposed();
+    this.stopPreview();
+    const generation = this.previewGeneration;
+    const [buffer] = await Promise.all([this.samples.load(url), this.contextManager.resume()]);
+    if (generation !== this.previewGeneration || this.disposed) return;
+    this.previews.play(buffer, this.context.currentTime, gain);
+  }
+
+  stopPreview(): void {
+    this.previewGeneration++;
+    this.previews.stopAll();
+  }
+
+  /** Free a decoded sample, e.g. one that was deleted. Instruments already using it keep playing. */
+  unloadSample(url: string): void {
+    this.samples.remove(url);
   }
 
   // ── Sequencer ───────────────────────────────────────────────────────
@@ -336,6 +368,7 @@ export class AudioEngine {
     for (const instrument of this.instruments.values()) instrument.stopAll();
     for (const synth of this.synths()) synth.stopAll();
     this.metronome.stopAll();
+    this.stopPreview();
   }
 
   /** Tear everything down and release the audio device. */

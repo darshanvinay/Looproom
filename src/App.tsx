@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { AssetLibrary } from './assets/assetLibrary';
+import { createIndexedDbAssetStore } from './assets/indexedDbAssetStore';
 import { AudioEngine } from './engine';
 import { INSTRUMENTS, STEPS_PER_BEAT } from './sequencer/instruments';
 import { createLocalProjectStore } from './project/persistence/projectStore';
@@ -7,6 +9,7 @@ import { Workspace } from './project/Workspace';
 import { DEFAULT_BPM } from './sequencer/sequencerState';
 
 const store = createLocalProjectStore();
+const assetLibrary = new AssetLibrary(createIndexedDbAssetStore());
 
 export function App() {
   const [engine, setEngine] = useState<AudioEngine | null>(null);
@@ -23,7 +26,11 @@ export function App() {
 
   // One engine per mount; cleanup disposes it and closes the AudioContext.
   useEffect(() => {
-    const instance = new AudioEngine({ bpm: DEFAULT_BPM, stepsPerBeat: STEPS_PER_BEAT });
+    const instance = new AudioEngine({
+      bpm: DEFAULT_BPM,
+      stepsPerBeat: STEPS_PER_BEAT,
+      readAsset: (id) => assetLibrary.readAudio(id),
+    });
     // loadInstrument registers each instrument synchronously, so the
     // sequencer can set volumes right away; samples arrive a moment later.
     Promise.all(INSTRUMENTS.map((i) => instance.loadInstrument(i.id, i.sampleUrl))).catch((error: unknown) =>
@@ -36,7 +43,7 @@ export function App() {
   return (
     <div className="flex h-dvh flex-col overflow-hidden text-sm leading-[18px]">
       {loadError && <p className="bg-red-950 px-3 py-2 text-red-300">{loadError}</p>}
-      {engine && restored && <Workspace engine={engine} store={store} restored={restored} />}
+      {engine && restored && <Workspace engine={engine} store={store} assetLibrary={assetLibrary} restored={restored} />}
     </div>
   );
 }
