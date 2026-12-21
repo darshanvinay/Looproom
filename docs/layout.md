@@ -47,5 +47,4 @@ colours, so the look can be changed in one place.
 
 ## Not built yet
 
-Changing a sound (`SoundPanel` shows the current one), your own drum packs, more
-than two tracks, and in the mixer: level meters, master volume and per-drum mute.
+Changing a sound (`SoundPanel` shows the current one), your own drum packs, and in the mixer: level meters, master volume and per-drum mute.

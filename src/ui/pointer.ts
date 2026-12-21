@@ -5,6 +5,11 @@ export function pointerX(e: { currentTarget: HTMLElement; clientX: number }): nu
   return e.clientX - e.currentTarget.getBoundingClientRect().left;
 }
 
+/** Pointer y inside the element the handler is on. */
+export function pointerY(e: { currentTarget: HTMLElement; clientY: number }): number {
+  return e.clientY - e.currentTarget.getBoundingClientRect().top;
+}
+
 /** Keep receiving moves after the pointer leaves the element. */
 export function capturePointer(e: PointerEvent<HTMLElement>): void {
   try {

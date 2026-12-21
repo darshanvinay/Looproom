@@ -14,7 +14,7 @@ export function buildSong(
   const byId = new Map(patterns.map((p) => [p.id, p]));
   return {
     tracks: tracks.map(({ id, source, muted, soloed, volume }) => {
-      const mix = { muted, soloed, volume };
+      const mix = { id, muted, soloed, volume };
       const drums: SongClip<Pattern>[] = [];
       const melody: SongClip<MelodyClip>[] = [];
       for (const { trackId, patternId, start, length } of clips) {

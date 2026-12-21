@@ -1,6 +1,7 @@
 import { MAX_BPM, MAX_VELOCITY, MIN_BPM, type MelodyClip, type Note, type Pattern, type TrackSource } from '../../engine';
 import {
   MAX_STEPS,
+  MAX_TRACKS,
   SNAP_OPTIONS,
   ZOOM_LEVELS,
   createInitialArrangement,
@@ -243,8 +244,10 @@ function readTracks(value: unknown): ArrangementTrack[] {
     };
   });
   uniqueIds(tracks, 'tracks');
-  // The engine has one bus per source.
-  if (tracks.length !== 2 || tracks[0]!.source === tracks[1]!.source) fail('tracks are not one drum and one melody track');
+  // The drum instruments share one bus; each melody track has its own.
+  if (tracks.filter((t) => t.source === 'drums').length !== 1) fail('there is not exactly one drum track');
+  if (tracks.length < 2) fail('there is no melody track');
+  if (tracks.length > MAX_TRACKS) fail('there are too many tracks');
   return tracks;
 }
 

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { TRACK_HEIGHT } from '../arrangement/geometry';
 import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LoopRange, PlaybackMode, Song } from '../engine';
@@ -285,6 +286,52 @@ describe('Workspace', () => {
       Object.defineProperty(drop, 'clientX', { value: 2.5 * BAR }); // jsdom's drag events have no position
       fireEvent(lane('drums'), drop);
       expect(placed()).toEqual([[32, 16]]);
+    });
+  });
+
+  describe('playing two melodies together', () => {
+    const melodies = () => engine.song!.tracks.slice(1).map((t) => t.clips.map((c) => [c.start, c.length]));
+
+    it('drags a melody below the last track to play it with the other', () => {
+      click('Add Melody 1 to the playlist');
+      choose('Edit', /^Duplicate clips/);
+      expect(melodies()).toEqual([[[0, 32], [32, 32]]]);
+      const from = { clientX: 2 * BAR + 10, clientY: 10 };
+      const to = { clientX: 10, clientY: TRACK_HEIGHT + 10 };
+      press(lane('melody'), from.clientX, from);
+      fireEvent.pointerMove(lane('melody'), to);
+      expect(screen.getByTestId('new-track-drop').style.left).toBe('0px');
+      expect(melodies()).toEqual([[[0, 32], [32, 32]]]); // nothing moves until the drop
+      fireEvent.pointerUp(lane('melody'));
+      expect(screen.queryByTestId('new-track-drop')).toBeNull();
+      expect(melodies()).toEqual([[[0, 32]], [[0, 32]]]);
+      expect(screen.queryByRole('region', { name: /^Piano roll/ })).toBeNull(); // a drag, not a click
+
+      // And back up, next to the first one.
+      const added = document.querySelectorAll<HTMLElement>('[data-testid^="lane-"]')[2]!;
+      press(added, 10, { clientY: 10 });
+      fireEvent.pointerMove(added, { clientX: 2 * BAR + 10, clientY: 10 - TRACK_HEIGHT });
+      fireEvent.pointerUp(added);
+      expect(melodies()).toEqual([[[0, 32], [32, 32]], []]);
+      click('Remove Track 3');
+      expect(engine.song!.tracks).toHaveLength(2);
+    });
+
+    it('puts a melody from the browser on a free track', () => {
+      click('+ Add track');
+      click('Add Melody 1 to the playlist');
+      click('Add Melody 1 to the playlist');
+      expect(melodies()).toEqual([[[0, 32]], [[0, 32]]]);
+    });
+
+    it('keeps a beat on the drum track', () => {
+      click('Add Beat 1 to the playlist');
+      press(lane('drums'), 10, { clientY: 10 });
+      fireEvent.pointerMove(lane('drums'), { clientX: 10, clientY: 5 * TRACK_HEIGHT });
+      expect(screen.queryByTestId('new-track-drop')).toBeNull();
+      fireEvent.pointerUp(lane('drums'));
+      expect(placed()).toEqual([[0, 16]]);
+      expect(engine.song!.tracks).toHaveLength(2);
     });
   });
 

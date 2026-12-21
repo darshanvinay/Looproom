@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   arrangementReducer,
   createInitialArrangement,
+  freeTrackAt,
   type ArrangementAction,
   type ArrangementClip,
   type ArrangementState,
@@ -99,5 +100,40 @@ describe('arrangementReducer', () => {
     expect(apply(withClips(), { type: 'setLoopRange', start: 32, end: 16 }).loop).toEqual({ enabled: true, start: 16, end: 32 });
     expect(apply(withClips(), { type: 'setLoopRange', start: 8, end: 8 }).loop).toMatchObject({ start: 8, end: 9 });
     expect(apply(withClips(), { type: 'setLoopEnabled', enabled: true }).loop).toEqual({ enabled: true, start: 0, end: 64 });
+  });
+
+  describe('several melody tracks', () => {
+    const melody = (id: string, start: number, trackId = 'melody') => clip(id, start, 32, trackId);
+    const tracksOf = (state: ArrangementState) => Object.fromEntries(state.clips.map((c) => [c.id, c.trackId]));
+    const add: ArrangementAction = { type: 'addTrack', id: 't3' };
+
+    it('moves a clip under another so both start together', () => {
+      const state = withClips(melody('a', 0), melody('b', 32));
+      const move = { type: 'moveClips', origins: [state.clips[1]!], delta: -32 } as const;
+      expect(apply(state, move)).toBe(state); // no room on the same track
+      const moved = apply(state, add, { ...move, rows: 1 });
+      expect(moved.tracks.map((t) => t.name)).toEqual(['Drums', 'Melody', 'Track 3']);
+      expect(starts(moved)).toEqual({ a: 0, b: 0 });
+      expect(tracksOf(moved)).toEqual({ a: 'melody', b: 't3' });
+    });
+
+    it('keeps clips on tracks of their kind, and a group in shape at the edges', () => {
+      const clips = [clip('d', 0), melody('a', 0), melody('b', 0, 't3')];
+      const state = { ...apply(withClips(), add), clips };
+      expect(apply(state, { type: 'moveClips', origins: clips, delta: 0, rows: 5 })).toBe(state);
+      const up = apply(state, { type: 'moveClips', origins: [clips[2]!], delta: 32, rows: -9 });
+      expect(tracksOf(up)).toEqual({ d: 'drums', a: 'melody', b: 'melody' });
+    });
+
+    it('finds a free track, and removes only an empty extra one', () => {
+      const state = { ...apply(withClips(), add), clips: [melody('a', 0)] };
+      expect(freeTrackAt(state, 'melody', 16, 32)!.id).toBe('t3');
+      expect(freeTrackAt(state, 'melody', 32, 32)!.id).toBe('melody');
+      expect(apply(state, { type: 'removeTrack', id: 'melody' })).toBe(state);
+      expect(apply(state, { type: 'removeTrack', id: 'drums' })).toBe(state);
+      const removed = apply(state, { type: 'removeTrack', id: 't3' });
+      expect(removed.tracks).toHaveLength(2);
+      expect(apply(withClips(), { type: 'removeTrack', id: 'melody' }).tracks).toHaveLength(2); // the last one stays
+    });
   });
 });

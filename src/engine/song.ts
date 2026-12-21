@@ -30,8 +30,11 @@ export interface TrackMix {
   volume: number;
 }
 
-/** At most one track per source: a source has a single volume bus. */
-export type SongTrack = TrackMix &
+/**
+ * There can be any number of melody tracks: each has its own synth and volume
+ * bus. The drum instruments share one bus, so there is at most one drum track.
+ */
+export type SongTrack = TrackMix & { id: string } &
   (
     | { source: 'drums'; clips: readonly SongClip<Pattern>[] }
     | { source: 'melody'; clips: readonly SongClip<MelodyClip>[] }
@@ -75,6 +78,8 @@ export function advancePosition(position: number, delta: number, loop: LoopRange
 }
 
 export interface SongNote {
+  /** The track that plays it. */
+  trackId: string;
   note: Note;
   /** Where in the step the note starts: 0 <= offset < 1. */
   offset: number;
@@ -101,7 +106,7 @@ export function songEventsAtStep(song: Song, position: number, limit = Infinity)
         const end = Math.min(clip.start + clip.length, limit);
         for (const { note, offset } of notesAtStep(clip.content, position - clip.start)) {
           const duration = Math.min(note.duration, end - position - offset);
-          if (duration > 0) events.notes.push({ note, offset, duration });
+          if (duration > 0) events.notes.push({ trackId: track.id, note, offset, duration });
         }
       }
     }

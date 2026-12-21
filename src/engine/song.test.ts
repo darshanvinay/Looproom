@@ -8,11 +8,13 @@ const beat = { length: 4, tracks: { kick: stepsFromString('x---'), hat: stepsFro
 const tune: MelodyClip = { length: 8, notes: [{ id: 'a', pitch: 60, start: 2, duration: 6, velocity: 100 }] };
 const drums = (...clips: [start: number, length: number][]): SongTrack => ({
   ...mix,
+  id: 'drums',
   source: 'drums',
   clips: clips.map(([start, length]) => ({ start, length, content: beat })),
 });
 const melody = (...clips: [start: number, length: number][]): SongTrack => ({
   ...mix,
+  id: 'melody',
   source: 'melody',
   clips: clips.map(([start, length]) => ({ start, length, content: tune })),
 });
@@ -42,6 +44,8 @@ describe('song', () => {
     const events = songEventsAtStep(song(drums([2, 4]), melody([0, 8])), 2);
     expect(events.hits).toEqual(['kick', 'hat']);
     expect(events.notes).toHaveLength(1);
+    const two = songEventsAtStep(song(melody([0, 8]), { ...melody([0, 8]), id: 'second' }), 2);
+    expect(two.notes.map((n) => n.trackId)).toEqual(['melody', 'second']);
   });
 
   it('cuts notes at the end of the clip and at the limit', () => {

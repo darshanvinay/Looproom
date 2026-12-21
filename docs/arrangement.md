@@ -12,7 +12,7 @@ Project
 ├─ sequencer         drum editor state (pattern, BPM, instrument volumes)
 ├─ pianoRoll         melody editor state (clip, selection, volume)
 └─ arrangement
-   ├─ tracks         { id, name, source, muted, soloed, volume }
+   ├─ tracks         { id, name, source, muted, soloed, volume }  one drum, 1+ melody
    ├─ clips          { id, trackId, patternId, start, length }
    ├─ loop           { enabled, start, end }
    └─ cursor, snap, barWidth, selectedIds
@@ -27,7 +27,9 @@ Project
   a shorter one cuts it off. Changing a melody's length in the piano roll
   doesn't resize clips already placed.
 - **Clips on one track never overlap.** The reducer refuses such a move; new
-  and duplicated clips go to the next free space.
+  and duplicated clips go to the next free space. To play two melodies at
+  once, put them on different tracks: drag one below the last track to give it
+  its own, or use + Add track.
 
 `projectReducer` wraps the existing sequencer and piano roll reducers and is
 the only place that writes their edits back to the library.
@@ -69,7 +71,7 @@ song goes to the engine.
 
 ```
 instrument channels ─► drums bus ──┐
-synth channel ───────► melody bus ─┼─► master
+one synth per melody track ─► its own bus ─┼─► master
 ```
 
 Mute, solo and track volume set the bus gain, separate from the volumes in the
@@ -106,16 +108,23 @@ src/arrangement/
   Arrangement.tsx             Tools, keyboard, timeline layout
   TimelineRuler.tsx           Loop lane and bar numbers
   TrackHeader.tsx, TrackLane.tsx, ClipView.tsx
+  NewTrackRow.tsx             Drop space under the last track
 ```
 
-## Adding an instrument
+## Tracks and sounds
 
-A track names a sound source, and each source has one bus. A new kind of track
-needs a `TrackSource` value, a bus and playback branch in the engine, a
-`LibraryPattern` variant with its editor, and an entry in `DEFAULT_TRACKS`.
-Two tracks sharing one source aren't supported yet.
+The engine keeps one `Synth` and `TrackBus` per melody track, matched to the
+song's track ids in `setSong`. They all play the same sound at the piano roll's
+volume for now; a per-track instrument would replace the `Synth` there. A
+separate synth plays pattern mode and previews, so a muted track can still be
+heard while it's edited.
+
+There is exactly one drum track, because the drum instruments share one bus.
+
+A new kind of track needs a `TrackSource` value, a playback branch in the
+engine and a `LibraryPattern` variant with its editor.
 
 ## Not built yet
 
-Undo, renaming or deleting patterns, dragging a clip's left edge, and
-adding or reordering tracks.
+Undo, renaming or deleting patterns, dragging a clip's left edge, a second
+drum track, and renaming or reordering tracks.

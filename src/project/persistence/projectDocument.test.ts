@@ -23,6 +23,8 @@ const song = run([
   arrangement({ type: 'addClip', clip: { id: 'c2', trackId: 'melody', patternId: 'melody-1', start: 0, length: 64 } }),
   arrangement({ type: 'setTrackMix', trackId: 'drums', mix: { muted: true, volume: 0.6 } }),
   arrangement({ type: 'setTrackMix', trackId: 'melody', mix: { soloed: true } }),
+  arrangement({ type: 'addTrack', id: 't3' }),
+  arrangement({ type: 'addClip', clip: { id: 'c3', trackId: 't3', patternId: 'm2', start: 0, length: 64 } }),
   arrangement({ type: 'setLoopRange', start: 8, end: 48 }),
   arrangement({ type: 'setCursor', step: 12 }),
   arrangement({ type: 'setSnap', snap: 4 }),
@@ -71,6 +73,8 @@ describe('round trip', () => {
     const between = (min: number, max: number) => min + random() * (max - min);
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
     let state = createInitialProject();
+    let mostClips = 0;
+    let onExtraTracks = 0;
     for (let i = 0; i < 3000; i++) {
       const { clip } = state.pianoRoll;
       const { clips } = state.arrangement;
@@ -90,7 +94,9 @@ describe('round trip', () => {
         () => ({ type: 'addPattern', id: `p${i}`, source: track, copy: random() < 0.5 }),
         () => ({ type: 'openPattern', id: pick(state.patterns).id }),
         () => arrangement({ type: 'addClip', clip: { id: `c${i}`, trackId: track, patternId: state.openPatternIds[track], start: between(-9, 8100), length: between(-9, 200) } }),
-        () => arrangement({ type: 'moveClips', origins: someClips, delta: between(-200, 200) }),
+        () => arrangement({ type: 'moveClips', origins: someClips, delta: between(-200, 200), rows: Math.floor(between(-3, 4)) }),
+        () => arrangement({ type: 'addTrack', id: `t${i}` }),
+        () => arrangement({ type: 'removeTrack', id: pick(state.arrangement.tracks).id }),
         () => arrangement({ type: 'resizeClip', id: pick(clips)?.id ?? '', length: between(-10, 9000) }),
         () => arrangement({ type: 'duplicateClips', ids: someClips.map((c) => c.id), newIds: someClips.map((c) => `${c.id}-${i}`) }),
         () => arrangement({ type: 'deleteClips', ids: someClips.map((c) => c.id) }),
@@ -99,13 +105,17 @@ describe('round trip', () => {
         () => arrangement({ type: 'setCursor', step: between(-50, 9000) }),
       ])();
       state = projectReducer(state, action);
+      mostClips = Math.max(mostClips, state.arrangement.clips.length);
+      onExtraTracks += state.arrangement.clips.filter((c) => c.trackId.startsWith('t')).length;
       if (i % 20 === 0) {
         const loaded = load(serializeProject(state));
         expect(loaded).toEqual(withoutTransient(state));
         expect(hasSameContent(loaded, state)).toBe(true);
       }
     }
-    expect(state.arrangement.clips.length).toBeGreaterThan(0);
+    // The run did cover songs with clips, on added tracks too.
+    expect(mostClips).toBeGreaterThan(3);
+    expect(onExtraTracks).toBeGreaterThan(0);
   });
 });
 
@@ -136,7 +146,7 @@ describe('invalid data', () => {
     ['an endless pattern', (d) => (d.patterns[0].content.length = 1e12)],
     ['a note past the end of its melody', (d) => (d.patterns[1].content.notes[0].duration = 999)],
     ['a note off the keyboard', (d) => (d.patterns[1].content.notes[0].pitch = 127)],
-    ['a missing track', (d) => d.arrangement.tracks.pop()],
+    ['a missing track', (d) => (d.arrangement.tracks.length = 1)],
     ['two drum tracks', (d) => (d.arrangement.tracks[1].source = 'drums')],
     ['a clip of a missing pattern', (d) => (d.arrangement.clips[0].patternId = 'gone')],
     ['a drum pattern on the melody track', (d) => (d.arrangement.clips[1].patternId = 'b2')],

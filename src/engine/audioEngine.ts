@@ -13,7 +13,6 @@ import {
   songLength,
   type LoopRange,
   type Song,
-  type TrackSource,
 } from './song';
 import { Synth } from './synth';
 import { createDefaultTicker, type Ticker } from './ticker';
@@ -25,7 +24,7 @@ import { TrackBus } from './trackBus';
  * thing UI code should talk to:
  *
  *   Instrument voices ─> drums bus ──┐
- *   Synth voices ──────> melody bus ─┼─> master GainNode -> context.destination
+ *   Synth voices ──────> track bus ──┼─> master GainNode -> context.destination
  *   Metronome clicks ────────────────┘
  *
  *   Ticker ──tick──> LookaheadScheduler ──onStep(step, time)──> AudioEngine
@@ -68,8 +67,11 @@ export class AudioEngine {
   private readonly context: AudioContext;
   private readonly master: GainNode;
   private readonly metronome: Metronome;
-  private readonly buses: Readonly<Record<TrackSource, TrackBus>>;
+  private readonly drumsBus: TrackBus;
+  /** Plays the open melody in pattern mode, and previews. Not affected by any track's mix. */
   private readonly synth: Synth;
+  /** One synth and bus per melody track in the song, by track id. */
+  private readonly melodyTracks = new Map<string, { synth: Synth; bus: TrackBus }>();
   private readonly scheduler: LookaheadScheduler;
   private readonly ticker: Ticker;
   private readonly instruments = new Map<InstrumentId, Instrument>();
@@ -106,11 +108,8 @@ export class AudioEngine {
 
     this.samples = new SampleLibrary(this.context);
     this.metronome = new Metronome(this.context, this.master);
-    this.buses = {
-      drums: new TrackBus(this.context, this.master),
-      melody: new TrackBus(this.context, this.master),
-    };
-    this.synth = new Synth(this.context, this.buses.melody.input);
+    this.drumsBus = new TrackBus(this.context, this.master);
+    this.synth = new Synth(this.context, this.master);
 
     this.ticker = (options.createTicker ?? createDefaultTicker)();
     this.scheduler = new LookaheadScheduler({
@@ -154,7 +153,7 @@ export class AudioEngine {
     this.assertNotDisposed();
     let instrument = this.instruments.get(id);
     if (!instrument) {
-      instrument = new Instrument(id, this.context, this.buses.drums.input);
+      instrument = new Instrument(id, this.context, this.drumsBus.input);
       this.instruments.set(id, instrument);
     }
     const buffer = await this.samples.load(sampleUrl);
@@ -210,7 +209,7 @@ export class AudioEngine {
   }
 
   setMelodyVolume(volume: number): void {
-    this.synth.setVolume(volume);
+    for (const synth of this.synths()) synth.setVolume(volume);
   }
 
   /** Play one note right now (e.g. clicking a piano key). Also unlocks audio. */
@@ -241,6 +240,7 @@ export class AudioEngine {
   setSong(song: Song): void {
     this.song = song;
     this.songEnd = songLength(song);
+    this.syncMelodyTracks();
     this.applyMix();
   }
 
@@ -270,7 +270,7 @@ export class AudioEngine {
     this.currentBpm = clampBpm(bpm);
     const pivot = this.scheduler.setBpm(this.currentBpm);
     // Notes already held must still end on the beat at the new tempo.
-    if (pivot !== null) this.synth.retime(pivot, oldBpm / this.currentBpm);
+    if (pivot !== null) for (const synth of this.synths()) synth.retime(pivot, oldBpm / this.currentBpm);
   }
 
   get metronomeEnabled(): boolean {
@@ -334,7 +334,7 @@ export class AudioEngine {
     this.scheduler.stop();
     this.playhead.clear();
     for (const instrument of this.instruments.values()) instrument.stopAll();
-    this.synth.stopAll();
+    for (const synth of this.synths()) synth.stopAll();
     this.metronome.stopAll();
   }
 
@@ -347,8 +347,10 @@ export class AudioEngine {
     for (const instrument of this.instruments.values()) instrument.dispose();
     this.instruments.clear();
     this.metronome.dispose();
-    this.synth.dispose();
-    for (const bus of Object.values(this.buses)) bus.dispose();
+    for (const synth of this.synths()) synth.dispose();
+    for (const { bus } of this.melodyTracks.values()) bus.dispose();
+    this.melodyTracks.clear();
+    this.drumsBus.dispose();
     this.endListeners.clear();
     this.master.disconnect();
     this.samples.clear();
@@ -381,8 +383,8 @@ export class AudioEngine {
     const { hits, notes } = songEventsAtStep(this.song, position, looping ? this.loop!.end : Infinity);
     for (const id of hits) this.instruments.get(id)?.trigger(time);
     const stepSeconds = secondsPerStep(this.currentBpm, this.stepsPerBeat);
-    for (const { note, offset, duration } of notes) {
-      this.synth.play(note.pitch, note.velocity, time + offset * stepSeconds, duration * stepSeconds);
+    for (const { trackId, note, offset, duration } of notes) {
+      this.melodyTracks.get(trackId)?.synth.play(note.pitch, note.velocity, time + offset * stepSeconds, duration * stepSeconds);
     }
     this.metronome.onStep(position, time, this.stepsPerBeat);
   }
@@ -396,13 +398,35 @@ export class AudioEngine {
     for (const listener of this.endListeners) listener();
   }
 
+  private *synths(): Iterable<Synth> {
+    yield this.synth;
+    for (const { synth } of this.melodyTracks.values()) yield synth;
+  }
+
+  /** Give every melody track in the song a synth and bus, and drop those of removed tracks. */
+  private syncMelodyTracks(): void {
+    const ids = new Set(this.song.tracks.filter((t) => t.source === 'melody').map((t) => t.id));
+    for (const [id, { synth, bus }] of this.melodyTracks) {
+      if (ids.has(id)) continue;
+      synth.dispose();
+      bus.dispose();
+      this.melodyTracks.delete(id);
+    }
+    for (const id of ids) {
+      if (this.melodyTracks.has(id)) continue;
+      const bus = new TrackBus(this.context, this.master);
+      const synth = new Synth(this.context, bus.input);
+      synth.setVolume(this.synth.getVolume());
+      this.melodyTracks.set(id, { synth, bus });
+    }
+  }
+
   /** Track mute/solo/volume belong to the arrangement; pattern mode bypasses them. */
   private applyMix(): void {
     const { tracks } = this.song;
-    for (const source of Object.keys(this.buses) as TrackSource[]) {
-      const track = this.mode === 'song' ? tracks.find((t) => t.source === source) : undefined;
-      this.buses[source].setGain(track ? effectiveGain(track, tracks) : 1);
-    }
+    const drums = this.mode === 'song' ? tracks.find((t) => t.source === 'drums') : undefined;
+    this.drumsBus.setGain(drums ? effectiveGain(drums, tracks) : 1);
+    for (const track of tracks) this.melodyTracks.get(track.id)?.bus.setGain(effectiveGain(track, tracks));
   }
 
   private handlePatternStep(step: number, time: number): void {

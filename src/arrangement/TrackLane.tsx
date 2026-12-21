@@ -1,10 +1,16 @@
 import { useRef, type Dispatch, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
 import type { LibraryPattern } from '../project/projectState';
-import type { ArrangementAction, ArrangementClip, ArrangementState, ArrangementTrack } from './arrangementState';
+import {
+  MAX_TRACKS,
+  type ArrangementAction,
+  type ArrangementClip,
+  type ArrangementState,
+  type ArrangementTrack,
+} from './arrangementState';
 import { ClipView } from './ClipView';
 import { RESIZE_HANDLE_PX, TRACK_HEIGHT, snapFloor, snapRound } from './geometry';
 import { patternDragType } from './patternDrag';
-import { capturePointer, pointerX } from '../ui/pointer';
+import { capturePointer, pointerX, pointerY } from '../ui/pointer';
 
 /** What the pointer is doing between pointerdown and pointerup. */
 type Drag =
@@ -14,10 +20,19 @@ type Drag =
       /** The selected clips as they were at pointerdown; they all move by one offset. */
       origins: ArrangementClip[];
       downX: number;
+      downY: number;
       moved: boolean;
+      /** Released now, the clips would go to a new track at `start`. */
+      newTrack: NewTrackDrop | null;
     }
   /** `grip` is the distance from the pointer to the clip's end, so the edge doesn't jump. */
   | { kind: 'resize'; clip: ArrangementClip; grip: number };
+
+/** Where a clip would land on a track that doesn't exist yet. */
+export interface NewTrackDrop {
+  start: number;
+  length: number;
+}
 
 /** Movement below this is a click, so selecting a clip never nudges it. */
 const DRAG_THRESHOLD_PX = 3;
@@ -31,6 +46,10 @@ interface TrackLaneProps {
   width: number;
   dispatch: Dispatch<ArrangementAction>;
   onAddClip: (track: ArrangementTrack, start: number) => void;
+  /** Clips are being dragged below the last track, or (null) no longer are. */
+  onNewTrackHover: (drop: NewTrackDrop | null) => void;
+  /** Clips were dropped below the last track. */
+  onMoveToNewTrack: (origins: readonly ArrangementClip[], delta: number, rows: number) => void;
   /** A clip was clicked, not dragged. */
   onOpenPattern: (patternId: string) => void;
   /** A pattern was dropped here from the browser. */
@@ -46,6 +65,8 @@ export function TrackLane({
   width,
   dispatch,
   onAddClip,
+  onNewTrackHover,
+  onMoveToNewTrack,
   onOpenPattern,
   onDropPattern,
 }: TrackLaneProps) {
@@ -90,21 +111,37 @@ export function TrackLane({
             grabbed: clip,
             origins: inSelection ? state.clips.filter((c) => selectedIds.includes(c.id)) : [clip],
             downX: x,
+            downY: pointerY(e),
             moved: false,
+            newTrack: null,
           };
     capturePointer(e);
   };
+
+  const sameKind = state.tracks.filter((t) => t.source === track.source);
+  const dragDelta = (d: Extract<Drag, { kind: 'move' }>, x: number) =>
+    snapRound(d.grabbed.start + (x - d.downX) / stepWidth, snap) - d.grabbed.start;
 
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     if (!d) return;
     const x = pointerX(e);
     if (d.kind === 'move') {
-      if (!d.moved && Math.abs(x - d.downX) < DRAG_THRESHOLD_PX) return;
+      const y = pointerY(e);
+      if (!d.moved && Math.max(Math.abs(x - d.downX), Math.abs(y - d.downY)) < DRAG_THRESHOLD_PX) return;
       d.moved = true;
-      const { start } = d.grabbed;
-      const delta = snapRound(start + (x - d.downX) / stepWidth, snap) - start;
-      dispatch({ type: 'moveClips', origins: d.origins, delta });
+      const delta = dragDelta(d, x);
+      // Every track is the same height, so the row follows from the distance to this one.
+      const row = state.tracks.indexOf(track) + Math.floor(y / TRACK_HEIGHT);
+      const canAdd = track.source === 'melody' && state.tracks.length < MAX_TRACKS;
+      const newTrack = canAdd && row >= state.tracks.length ? { start: Math.max(0, d.grabbed.start + delta), length: d.grabbed.length } : null;
+      if (newTrack?.start !== d.newTrack?.start) onNewTrackHover(newTrack);
+      d.newTrack = newTrack;
+      if (newTrack) return; // the clips stay where they are until the drop
+      const rows = sameKind.indexOf(state.tracks[row] ?? track) - sameKind.indexOf(track);
+      // Over a track of another kind, the clips stay on the last one they could be on.
+      if (state.tracks[row] && !sameKind.includes(state.tracks[row])) return;
+      dispatch({ type: 'moveClips', origins: d.origins, delta, rows });
     } else {
       const { id, start } = d.clip;
       const firstEnd = snapFloor(start, snap) + snap; // the first grid line after the start
@@ -113,10 +150,15 @@ export function TrackLane({
     }
   };
 
-  const onPointerUp = () => {
+  const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     drag.current = null;
-    if (d?.kind === 'move' && !d.moved) open(d.grabbed);
+    if (d?.kind !== 'move') return;
+    if (!d.moved) open(d.grabbed);
+    if (!d.newTrack) return;
+    onNewTrackHover(null);
+    if (e.type === 'pointercancel') return;
+    onMoveToNewTrack(d.origins, d.newTrack.start - d.grabbed.start, sameKind.length - sameKind.indexOf(track));
   };
 
   const onDoubleClick = (e: MouseEvent<HTMLDivElement>) => {

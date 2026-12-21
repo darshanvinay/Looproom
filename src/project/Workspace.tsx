@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useState, type MouseEvent } from 'react';
 import { Arrangement } from '../arrangement/Arrangement';
-import { arrangementEnd, newClipId, type ArrangementAction } from '../arrangement/arrangementState';
+import { arrangementEnd, freeTrackAt, newClipId, type ArrangementAction } from '../arrangement/arrangementState';
 import { snapFloor } from '../arrangement/geometry';
 import { usePlaybackEnd, type ArrangementEngine } from '../arrangement/useArrangementEngine';
 import { useClipCommands } from '../arrangement/useClipCommands';
@@ -30,7 +30,7 @@ const AUTOSAVE_LABELS: Record<AutosaveStatus, string> = {
 
 /** One line at the bottom of the screen about what the open window does. */
 const HINTS: Record<EditorId | 'playlist', string> = {
-  playlist: 'Click a clip to open it. Drag its middle to move it, or its right edge to change its length.',
+  playlist: 'Click a clip to open it. Drag it to move it, or below the last track to play it at the same time. Drag its right edge to change its length.',
   pianoRoll: 'Click to draw a note. Drag a note to move it, or its right edge to change its length. Right-click deletes it.',
   channelRack: 'Click a step to turn it on or off. Click a name to hear that sound.',
   mixer: 'Drag a fader to set a level. Track levels, mute and solo are heard when SONG is on.',
@@ -42,6 +42,7 @@ const SHORTCUTS: readonly [keys: string, action: string][] = [
   ['Delete', 'Remove what is selected'],
   ['⌘ or Ctrl + D', 'Duplicate clips'],
   ['← →', 'Nudge clips'],
+  ['↑ ↓', 'Move clips to another track'],
   ['Escape', 'Deselect'],
 ];
 
@@ -168,9 +169,11 @@ export function Workspace({ engine, store, restored }: WorkspaceProps) {
   const addPattern = (source: TrackSource, copy: boolean) =>
     dispatch({ type: 'addPattern', id: newPatternId(), source, copy });
   const addClip = ({ id, source, content }: LibraryPattern) => {
-    const track = arrangement.tracks.find((t) => t.source === source);
-    if (!track) return;
     const start = snapFloor(cursor, arrangement.snap);
+    // With no track free there, the first one takes it at its next free space.
+    const track =
+      freeTrackAt(arrangement, source, start, content.length) ?? arrangement.tracks.find((t) => t.source === source);
+    if (!track) return;
     dispatchArrangement({
       type: 'addClip',
       clip: { id: newClipId(), trackId: track.id, patternId: id, start, length: content.length },

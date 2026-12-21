@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type Dispatch } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch } from 'react';
 import { effectiveGain } from '../engine';
 import { STEPS_PER_BAR } from '../pianoRoll/pianoRollState';
 import type { ProjectAction, ProjectState } from '../project/projectState';
 import { FLAT } from '../ui/styles';
-import { SNAP_OPTIONS, newClipId, type ArrangementAction, type ArrangementTrack } from './arrangementState';
+import { MAX_TRACKS, SNAP_OPTIONS, canRemoveTrack, newClipId, newTrackId, type ArrangementAction, type ArrangementTrack } from './arrangementState';
 import { HEADER_WIDTH, RULER_HEIGHT, timelineBars, zoomStep } from './geometry';
 import { TimelineRuler } from './TimelineRuler';
 import { TrackHeader } from './TrackHeader';
-import { TrackLane } from './TrackLane';
+import { NewTrackRow } from './NewTrackRow';
+import { TrackLane, type NewTrackDrop } from './TrackLane';
 import { useClipCommands } from './useClipCommands';
 import { useArrangementPlayhead, type ArrangementEngine } from './useArrangementEngine';
 
@@ -64,16 +65,33 @@ export function Arrangement({
     });
   };
 
+  const [newTrackDrop, setNewTrackDrop] = useState<NewTrackDrop | null>(null);
+  const addTrack = () => {
+    const id = newTrackId();
+    dispatch({ type: 'addTrack', id });
+    return id;
+  };
+  /** The melody plays from `start` on a track of its own. */
+  const dropOnNewTrack = (patternId: string, start: number) => {
+    const pattern = patternsById.get(patternId);
+    if (pattern?.source !== 'melody' || tracks.length >= MAX_TRACKS) return;
+    dispatch({
+      type: 'addClip',
+      clip: { id: newClipId(), trackId: addTrack(), patternId, start, length: pattern.content.length },
+    });
+  };
+
   useEffect(() => {
     if (!keysActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (selectedIds.length === 0 || (e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
+      const rows = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
       const nudge = e.key === 'ArrowLeft' ? -snap : e.key === 'ArrowRight' ? snap : 0;
       if (e.key === 'Delete' || e.key === 'Backspace') commands.remove();
       else if (e.key === 'Escape') dispatch({ type: 'select', id: null });
       else if (e.key.toLowerCase() === 'd' && (e.metaKey || e.ctrlKey)) commands.duplicate();
-      else if (nudge !== 0 && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        dispatch({ type: 'moveClips', origins: clips.filter((c) => selectedIds.includes(c.id)), delta: nudge });
+      else if ((nudge !== 0 || rows !== 0) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        dispatch({ type: 'moveClips', origins: clips.filter((c) => selectedIds.includes(c.id)), delta: nudge, rows });
       } else return;
       e.preventDefault();
     };
@@ -198,6 +216,7 @@ export function Arrangement({
               <TrackHeader
                 track={track}
                 onMixChange={(mix) => dispatch({ type: 'setTrackMix', trackId: track.id, mix })}
+                onRemove={canRemoveTrack(state, track.id) ? () => dispatch({ type: 'removeTrack', id: track.id }) : undefined}
               />
               <TrackLane
                 track={track}
@@ -208,11 +227,27 @@ export function Arrangement({
                 width={width}
                 dispatch={dispatch}
                 onAddClip={(t, start) => addClip(t, openPatternIds[t.source], start)}
+                onNewTrackHover={setNewTrackDrop}
+                onMoveToNewTrack={(origins, delta, rows) => {
+                  addTrack();
+                  dispatch({ type: 'moveClips', origins, delta, rows });
+                }}
                 onOpenPattern={onOpenPattern}
                 onDropPattern={addClip}
               />
             </div>
           ))}
+
+          {tracks.length < MAX_TRACKS && (
+            <NewTrackRow
+              drop={newTrackDrop}
+              snap={snap}
+              stepWidth={stepWidth}
+              width={width}
+              onAddTrack={addTrack}
+              onDropPattern={dropOnNewTrack}
+            />
+          )}
 
           {clips.length === 0 && (
             <p className="sticky left-36 w-fit p-6 text-quiet">

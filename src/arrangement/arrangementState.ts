@@ -40,8 +40,15 @@ export interface ArrangementState {
 export type ArrangementAction =
   /** Lands at the first free space at or after `clip.start`. */
   | { type: 'addClip'; clip: ArrangementClip }
-  /** `origins` are the clips as they were when the drag began. */
-  | { type: 'moveClips'; origins: readonly ArrangementClip[]; delta: number }
+  /**
+   * `origins` are the clips as they were when the drag began. `rows` moves them
+   * that many tracks down (or up), counting only tracks of the clip's own kind.
+   */
+  | { type: 'moveClips'; origins: readonly ArrangementClip[]; delta: number; rows?: number }
+  /** Another melody track, at the bottom. */
+  | { type: 'addTrack'; id: string }
+  /** Only an empty extra melody track can go. */
+  | { type: 'removeTrack'; id: string }
   | { type: 'resizeClip'; id: string; length: number }
   /** `newIds[i]` becomes the id of the copy of `ids[i]`. */
   | { type: 'duplicateClips'; ids: readonly string[]; newIds: readonly string[] }
@@ -65,8 +72,9 @@ export const SNAP_OPTIONS = [
 export const ZOOM_LEVELS = [24, 32, 48, 64, 96, 128, 192, 256, 384] as const;
 export const MAX_BARS = 500;
 export const MAX_STEPS = MAX_BARS * STEPS_PER_BAR;
+export const MAX_TRACKS = 32;
 
-/** The tracks a project starts with. Another instrument is another entry here plus its engine source. */
+/** The tracks a project starts with. There is always one drum track; melody tracks can be added. */
 export const DEFAULT_TRACKS: readonly ArrangementTrack[] = [
   { id: 'drums', name: 'Drums', source: 'drums', muted: false, soloed: false, volume: 1 },
   { id: 'melody', name: 'Melody', source: 'melody', muted: false, soloed: false, volume: 1 },
@@ -91,6 +99,13 @@ export function newClipId(): string {
   return `clip-${Date.now().toString(36)}-${idCounter}`;
 }
 
+let trackCounter = 0;
+/** Fresh track id. */
+export function newTrackId(): string {
+  trackCounter += 1;
+  return `track-${Date.now().toString(36)}-${trackCounter}`;
+}
+
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const endOf = (clip: ArrangementClip) => clip.start + clip.length;
 const overlaps = (a: ArrangementClip, b: ArrangementClip) =>
@@ -98,6 +113,43 @@ const overlaps = (a: ArrangementClip, b: ArrangementClip) =>
 
 export function arrangementEnd(clips: readonly ArrangementClip[]): number {
   return clips.reduce((end, clip) => Math.max(end, endOf(clip)), 0);
+}
+
+/** "Track 3" for the third row, or the next number that isn't taken. */
+function nextTrackName(tracks: readonly ArrangementTrack[]): string {
+  let number = tracks.length + 1;
+  while (tracks.some((t) => t.name === `Track ${number}`)) number += 1;
+  return `Track ${number}`;
+}
+
+/** Where a clip of `length` fits at `start`: the first track of its kind that is free there. */
+export function freeTrackAt(
+  { tracks, clips }: Pick<ArrangementState, 'tracks' | 'clips'>,
+  source: TrackSource,
+  start: number,
+  length: number,
+): ArrangementTrack | undefined {
+  return tracks.find(
+    (t) => t.source === source && !clips.some((c) => c.trackId === t.id && c.start < start + length && start < endOf(c)),
+  );
+}
+
+/** The track `rows` below each clip's own, among tracks of the same kind. Groups keep their shape at the edges. */
+function shiftTracks(
+  origins: readonly ArrangementClip[],
+  tracks: readonly ArrangementTrack[],
+  rows: number,
+): ReadonlyMap<string, string> {
+  const result = new Map<string, string>();
+  for (const source of ['drums', 'melody'] as const) {
+    const ids = tracks.filter((t) => t.source === source).map((t) => t.id);
+    const own = origins.filter((o) => ids.includes(o.trackId));
+    if (own.length === 0) continue;
+    const indexes = own.map((o) => ids.indexOf(o.trackId));
+    const shift = clamp(rows, -Math.min(...indexes), ids.length - 1 - Math.max(...indexes));
+    own.forEach((o, i) => result.set(o.id, ids[indexes[i]! + shift]!));
+  }
+  return result;
 }
 
 /** Smallest shift >= `delta` at which none of `moving` overlaps any of `others`. */
@@ -116,6 +168,12 @@ function firstFreeShift(moving: readonly ArrangementClip[], others: readonly Arr
   }
 }
 
+/** An extra melody track with nothing on it. */
+export function canRemoveTrack({ tracks, clips }: Pick<ArrangementState, 'tracks' | 'clips'>, id: string): boolean {
+  const melodies = tracks.filter((t) => t.source === 'melody');
+  return melodies.length > 1 && melodies.some((t) => t.id === id) && !clips.some((c) => c.trackId === id);
+}
+
 export function arrangementReducer(state: ArrangementState, action: ArrangementAction): ArrangementState {
   switch (action.type) {
     case 'addClip': {
@@ -132,13 +190,37 @@ export function arrangementReducer(state: ArrangementState, action: ArrangementA
       // Clamp the shared offset, so a group keeps its spacing at the edges.
       const minStart = Math.min(...origins.map((o) => o.start));
       const delta = clamp(Math.round(action.delta), -minStart, MAX_STEPS - arrangementEnd(origins));
-      const moved = new Map(origins.map((o) => [o.id, { ...o, start: o.start + delta }]));
+      const trackIds = shiftTracks(origins, state.tracks, action.rows ?? 0);
+      const moved = new Map(
+        origins.map((o) => [o.id, { ...o, start: o.start + delta, trackId: trackIds.get(o.id) ?? o.trackId }]),
+      );
       const others = state.clips.filter((c) => !moved.has(c.id));
       // Blocked by another clip: stay at the last position that fitted.
       if ([...moved.values()].some((m) => others.some((o) => overlaps(m, o)))) return state;
-      if (state.clips.every((c) => (moved.get(c.id)?.start ?? c.start) === c.start)) return state;
-      return { ...state, clips: state.clips.map((c) => (moved.has(c.id) ? { ...c, start: moved.get(c.id)!.start } : c)) };
+      const place = (c: ArrangementClip) => {
+        const to = moved.get(c.id);
+        return !to || (to.start === c.start && to.trackId === c.trackId) ? c : { ...c, start: to.start, trackId: to.trackId };
+      };
+      const clips = state.clips.map(place);
+      return clips.every((c, i) => c === state.clips[i]) ? state : { ...state, clips };
     }
+    case 'addTrack': {
+      const { tracks } = state;
+      if (tracks.length >= MAX_TRACKS || tracks.some((t) => t.id === action.id)) return state;
+      const track: ArrangementTrack = {
+        id: action.id,
+        name: nextTrackName(tracks),
+        source: 'melody',
+        muted: false,
+        soloed: false,
+        volume: 1,
+      };
+      return { ...state, tracks: [...tracks, track] };
+    }
+    case 'removeTrack':
+      return canRemoveTrack(state, action.id)
+        ? { ...state, tracks: state.tracks.filter((t) => t.id !== action.id) }
+        : state;
     case 'resizeClip': {
       const clip = state.clips.find((c) => c.id === action.id);
       if (!clip) return state;
