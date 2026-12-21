@@ -1,4 +1,4 @@
-// Generates the small drum samples in public/samples used by the demo page,
+// Generates the small drum samples in public/samples used by the sequencer,
 // so the repo needs no third-party audio. Run: npm run generate:samples
 import { mkdirSync, writeFileSync } from 'node:fs';
 
@@ -33,6 +33,15 @@ const hat = render(0.08, (t) => {
   return highpassed * Math.exp(-t * 60) * 0.35;
 });
 
+// 808-style bass: a long sine with a short pitch drop (90 Hz -> 48 Hz) and
+// gentle tanh saturation for some upper harmonics. Uses no noise, so adding
+// it doesn't change the other samples.
+const bass808 = render(1.4, (t) => {
+  const phase = 2 * Math.PI * (48 * t + (42 / 18) * (1 - Math.exp(-t * 18)));
+  const attack = Math.min(1, t / 0.003);
+  return Math.tanh(1.8 * Math.sin(phase)) * attack * Math.exp(-t * 2.6) * 0.75;
+});
+
 function toWav(samples) {
   const dataBytes = samples.length * 2;
   const buf = Buffer.alloc(44 + dataBytes);
@@ -55,7 +64,7 @@ function toWav(samples) {
 
 const dir = new URL('../public/samples/', import.meta.url);
 mkdirSync(dir, { recursive: true });
-for (const [name, samples] of Object.entries({ kick, snare, hat })) {
+for (const [name, samples] of Object.entries({ kick, snare, hat, '808': bass808 })) {
   writeFileSync(new URL(`${name}.wav`, dir), toWav(samples));
   console.log(`wrote public/samples/${name}.wav`);
 }
