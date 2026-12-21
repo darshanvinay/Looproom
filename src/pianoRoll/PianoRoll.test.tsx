@@ -122,17 +122,13 @@ describe('PianoRoll', () => {
     expect(notes()[0]).toMatchObject({ start: 0, duration: 7, pitch: 60 });
   });
 
-  it('deletes a note by double-click, right-click or the Delete key', () => {
+  it('deletes a note by double-click or right-click', () => {
     draw(0, 60);
     fireEvent.doubleClick(noteEl());
     expect(notes()).toHaveLength(0);
 
     draw(0, 60);
     fireEvent.contextMenu(noteEl());
-    expect(notes()).toHaveLength(0);
-
-    draw(0, 60);
-    fireEvent.keyDown(document.body, { key: 'Delete' });
     expect(notes()).toHaveLength(0);
   });
 
@@ -246,20 +242,6 @@ describe('PianoRoll', () => {
       fireEvent.pointerDown(notesEls()[0]!, { button: 0, ...at(0, 60) });
       fireEvent.pointerUp(grid());
       expect(selectedCount()).toBe(1);
-    });
-
-    it('Delete removes all selected notes, Escape deselects', () => {
-      drawThree();
-      fireEvent.pointerDown(notesEls()[0]!, { button: 0, shiftKey: true, ...at(0, 60) });
-      fireEvent.pointerUp(grid());
-      fireEvent.keyDown(document.body, { key: 'Escape' });
-      expect(selectedCount()).toBe(0);
-      fireEvent.pointerDown(notesEls()[0]!, { button: 0, shiftKey: true, ...at(0, 60) });
-      fireEvent.pointerUp(grid());
-      fireEvent.pointerDown(notesEls()[2]!, { button: 0, shiftKey: true, ...at(8, 67) });
-      fireEvent.pointerUp(grid());
-      fireEvent.keyDown(document.body, { key: 'Delete' });
-      expect(notes().map((n) => n.pitch)).toEqual([64]);
     });
 
     it('the velocity slider sets every selected note', () => {

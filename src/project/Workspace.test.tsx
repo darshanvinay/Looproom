@@ -199,7 +199,7 @@ describe('Workspace', () => {
 
     it('duplicates, nudges and deletes from the keyboard', () => {
       click('Add Beat 1 to the playlist');
-      fireEvent.keyDown(document.body, { key: 'd', metaKey: true });
+      fireEvent.keyDown(document.body, { key: 'd', ctrlKey: true });
       expect(placed()).toEqual([[0, 16], [16, 16]]);
       fireEvent.keyDown(document.body, { key: 'ArrowRight' });
       expect(placed()).toEqual([[0, 16], [32, 16]]);
@@ -421,6 +421,141 @@ describe('Workspace', () => {
       fireEvent.pointerUp(lane('melody'));
       fireEvent.keyDown(document.body, { key: 'Delete' });
       expect(clipEls()).toHaveLength(0);
+    });
+  });
+
+  describe('undo and shortcuts', () => {
+    const key = (key: string, init = {}, target: Element = document.body) => fireEvent.keyDown(target, { key, ...init });
+    const undo = () => key('z', { ctrlKey: true });
+    const redo = () => key('Z', { ctrlKey: true, shiftKey: true });
+    const bpmField = () => screen.getByRole('spinbutton');
+    const noteEls = () => [...document.querySelectorAll<HTMLElement>('[data-note-id]')];
+    const drawNote = (step: number) => {
+      const grid = screen.getByTestId('note-grid');
+      fireEvent.pointerDown(grid, { button: 0, clientX: step * CELL_WIDTH + 2, clientY: topOfPitch(60) + 2 });
+      fireEvent.pointerUp(grid);
+    };
+
+    it('undoes and redoes a whole drag as one step', () => {
+      click('Add Beat 1 to the playlist');
+      const el = lane('drums');
+      press(el, 10);
+      for (const x of [BAR, 2 * BAR, 3 * BAR]) fireEvent.pointerMove(el, { clientX: 10 + x });
+      fireEvent.pointerUp(el);
+      expect(placed()).toEqual([[48, 16]]);
+      undo();
+      expect(placed()).toEqual([[0, 16]]);
+      undo();
+      expect(placed()).toEqual([]);
+      undo(); // nothing left
+      redo();
+      key('y', { ctrlKey: true });
+      expect(placed()).toEqual([[48, 16]]);
+    });
+
+    it('cancels a drag with Escape and ignores the rest of it', () => {
+      click('Add Beat 1 to the playlist');
+      const el = lane('drums');
+      press(el, 10);
+      fireEvent.pointerMove(el, { clientX: 10 + BAR });
+      expect(placed()).toEqual([[16, 16]]);
+      key('Escape');
+      expect(placed()).toEqual([[0, 16]]);
+      fireEvent.pointerMove(el, { clientX: 10 + 2 * BAR });
+      fireEvent.pointerUp(el);
+      expect(placed()).toEqual([[0, 16]]);
+      expect(clipEls()[0]!.getAttribute('aria-pressed')).toBe('true');
+      drag(el, 10, 10 + BAR); // the next one works
+      expect(placed()).toEqual([[16, 16]]);
+    });
+
+    it('undoes a drag to a new track in one step', () => {
+      click('Add Melody 1 to the playlist');
+      const el = lane('melody');
+      press(el, 10, { clientY: 10 });
+      fireEvent.pointerMove(el, { clientX: 10, clientY: 10 + TRACK_HEIGHT });
+      fireEvent.pointerUp(el, { clientX: 10, clientY: 10 + TRACK_HEIGHT });
+      expect(engine.song!.tracks).toHaveLength(3);
+      undo();
+      expect(engine.song!.tracks).toHaveLength(2);
+      expect(placed(1)).toHaveLength(1);
+    });
+
+    it('names the step in the Edit menu', () => {
+      click('Add Beat 1 to the playlist');
+      choose('Edit', /^Undo add clip/);
+      expect(placed()).toEqual([]);
+      choose('Edit', /^Redo add clip/);
+      expect(placed()).toEqual([[0, 16]]);
+    });
+
+    it('sends Delete, Escape and undo to the notes while the piano roll is in use', () => {
+      click('Piano roll');
+      drawNote(0);
+      drawNote(8);
+      key('Escape');
+      key('Delete');
+      expect(noteEls()).toHaveLength(2);
+      fireEvent.pointerDown(noteEls()[0]!, { button: 0, shiftKey: true, clientX: 2, clientY: topOfPitch(60) + 2 });
+      fireEvent.pointerUp(screen.getByTestId('note-grid'));
+      key('Backspace');
+      expect(noteEls()).toHaveLength(1);
+      undo();
+      expect(noteEls()).toHaveLength(2);
+    });
+
+    it('shows the melody an undo changes', () => {
+      click('Piano roll');
+      drawNote(0);
+      const patterns = () => screen.getByLabelText<HTMLSelectElement>('Current pattern');
+      click('New');
+      drawNote(4);
+      fireEvent.change(patterns(), { target: { value: 'melody-1' } });
+      undo();
+      expect(patterns().selectedOptions[0]!.text).toBe('Melody 2');
+      expect(noteEls()).toHaveLength(0);
+      undo(); // the new melody itself
+      expect(patterns().selectedOptions[0]!.text).toBe('Melody 1');
+      expect(noteEls()).toHaveLength(1);
+    });
+
+    it('leaves the keyboard to text fields, but not to sliders', () => {
+      click('Add Beat 1 to the playlist');
+      fireEvent.change(bpmField(), { target: { value: '90' } });
+      fireEvent.blur(bpmField());
+      undo();
+      expect(engine.bpm).toBe(120);
+      fireEvent.change(bpmField(), { target: { value: '90' } });
+      for (const init of [{ key: 'z', ctrlKey: true }, { key: 'Delete' }, { key: ' ', code: 'Space' }]) fireEvent.keyDown(bpmField(), init);
+      expect(engine.bpm).toBe(90);
+      expect(placed()).toEqual([[0, 16]]);
+      expect(engine.start).not.toHaveBeenCalled();
+      click('Mixer');
+      press(lane('drums'), 10);
+      fireEvent.pointerUp(lane('drums'));
+      click('Mixer');
+      const slider = screen.getAllByRole('slider')[0]!;
+      press(lane('drums'), 10);
+      key('ArrowRight', {}, slider);
+      expect(placed()).toEqual([[0, 16]]);
+      key('Delete', {}, slider);
+      expect(placed()).toEqual([]);
+    });
+
+    it('saves with the shortcut and keeps the browser out of it', async () => {
+      await act(async () => {
+        expect(key('s', { ctrlKey: true })).toBe(false); // default prevented
+      });
+      screen.getByRole('dialog', { name: 'Save project' });
+    });
+
+    it('starts afresh in another project', async () => {
+      click('Add Beat 1 to the playlist');
+      choose('File', /^New project/);
+      await act(async () => {});
+      await act(async () => click("Don't save"));
+      undo();
+      expect(placed()).toEqual([]);
     });
   });
 
@@ -811,6 +946,15 @@ describe('dropping sounds on the playlist', () => {
     expect(melodyTracks()[0]!.clips[0]!.instrument).toMatchObject({ type: 'sampler', name: '808' });
     expect(melodyTracks()[0]!.recordings).toEqual([]);
     screen.getByRole('region', { name: /^Piano roll: Melody 1/ });
+  });
+
+  it('undoes a drop in one step', async () => {
+    await drop(/^Hear Kick,/, screen.getByTestId('timeline'), 144 + 1.5 * BAR);
+    expect(screen.getAllByTitle(/^Click to hear Kick/)).toHaveLength(1);
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    expect(melodyTracks()).toHaveLength(1); // the clip, its track and the recording
+    expect(screen.queryByTitle(/^Click to hear Kick/)).toBeNull();
+    choose('Edit', /^Undo$/);
   });
 
   it('starts a new melody with an instrument dropped on an empty spot', async () => {

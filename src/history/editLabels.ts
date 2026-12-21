@@ -1,0 +1,73 @@
+import type { ArrangementAction } from '../arrangement/arrangementState';
+import type { PianoRollAction } from '../pianoRoll/pianoRollState';
+import type { ProjectAction } from '../project/projectState';
+import type { SequencerAction } from '../sequencer/sequencerState';
+
+/** What the Edit menu calls each edit, after "Undo". Actions that only change the view have none. */
+
+const ARRANGEMENT: Partial<Record<ArrangementAction['type'], string>> = {
+  addClip: 'add clip',
+  moveClips: 'move clips',
+  addTrack: 'add track',
+  removeTrack: 'remove track',
+  resizeClip: 'resize clip',
+  duplicateClips: 'duplicate clips',
+  deleteClips: 'delete clips',
+  setTrackMix: 'track mix',
+  setLoopRange: 'loop range',
+  setLoopEnabled: 'loop on or off',
+};
+
+const PIANO_ROLL: Partial<Record<PianoRollAction['type'], string>> = {
+  addNote: 'draw note',
+  moveNote: 'move note',
+  resizeNote: 'resize note',
+  setVelocity: 'velocity',
+  deleteNote: 'delete note',
+  moveNotes: 'move notes',
+  resizeNotes: 'resize notes',
+  setVelocities: 'velocity',
+  deleteNotes: 'delete notes',
+  clear: 'clear notes',
+  setBars: 'melody length',
+  setInstrument: 'instrument',
+};
+
+const SEQUENCER: Record<SequencerAction['type'], string> = {
+  toggleStep: 'drum step',
+  clearPattern: 'clear steps',
+  setBpm: 'tempo',
+  setVolume: 'drum volume',
+};
+
+export function labelOf(action: ProjectAction): string {
+  switch (action.type) {
+    case 'arrangement':
+      return ARRANGEMENT[action.action.type] ?? 'edit';
+    case 'pianoRoll':
+      return PIANO_ROLL[action.action.type] ?? 'edit';
+    case 'sequencer':
+      return SEQUENCER[action.action.type];
+    case 'addPattern':
+      return action.copy ? 'duplicate pattern' : 'new pattern';
+    case 'addRecording':
+      return 'add recording';
+    case 'openPattern':
+      return 'edit';
+  }
+}
+
+/** Quick edits in a row with the same key are one step. Null for edits that always stand alone. */
+export function mergeKeyOf(action: ProjectAction): string | null {
+  if (action.type === 'sequencer') {
+    if (action.action.type === 'setBpm') return 'tempo';
+    if (action.action.type === 'setVolume') return `volume ${action.action.instrument}`;
+  } else if (action.type === 'pianoRoll') {
+    if (action.action.type === 'setVelocities') return `velocity ${action.action.ids.join()}`;
+    if (action.action.type === 'setInstrument') return `instrument ${action.action.instrument.type} ${action.action.instrument.name}`;
+  } else if (action.type === 'arrangement') {
+    const { action: edit } = action;
+    if (edit.type === 'setTrackMix' && edit.mix.volume !== undefined) return `mix ${edit.trackId}`;
+  }
+  return null;
+}

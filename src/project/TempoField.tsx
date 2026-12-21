@@ -30,7 +30,8 @@ export function TempoField({ bpm, onChange }: { bpm: number; onChange: (bpm: num
         }}
         onBlur={commit}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') commit();
+          // Leaving the field commits, and gives the keyboard back to the shortcuts.
+          if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
         }}
         className="h-full w-12 bg-transparent font-lcd text-lg outline-none"
       />

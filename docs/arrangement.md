@@ -31,6 +31,8 @@ Project
   once, put them on different tracks: drag one below the last track to give it
   its own, or use + Add track.
 
+Undo and shortcuts are described in [editing.md](editing.md).
+
 `projectReducer` wraps the existing sequencer and piano roll reducers and is
 the only place that writes their edits back to the library.
 
@@ -119,11 +121,11 @@ src/arrangement/
   arrangementState.ts         Tracks, clips, loop reducer (pure)
   geometry.ts                 Layout, snapping and zoom math (pure)
   useArrangementEngine.ts     Playhead drawing, view following, position readout
-  useClipCommands.ts          Duplicate, delete, loop selection
+  useClipCommands.ts          Duplicate, delete, move, loop selection
   RecordingPreview.tsx        Waveform in a clip
   SoundDropMarker.tsx         Where a dragged sound would start
   patternDrag.ts              Data type for dragging patterns to a track
-  Arrangement.tsx             Tools, keyboard, timeline layout
+  Arrangement.tsx             Tools, timeline layout
   TimelineRuler.tsx           Loop lane and bar numbers
   TrackHeader.tsx, TrackLane.tsx, ClipView.tsx
   NewTrackRow.tsx             Drop space under the last track
@@ -144,5 +146,5 @@ engine and a `LibraryPattern` variant with its editor.
 
 ## Not built yet
 
-Undo, renaming or deleting patterns, dragging a clip's left edge, a second
+Renaming or deleting patterns, dragging a clip's left edge, a second
 drum track, and renaming or reordering tracks.

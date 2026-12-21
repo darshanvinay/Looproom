@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { newClipId, newTrackId } from '../arrangement/arrangementState';
 import type { AudioEngine } from '../engine';
 import { createInstrument, isSoundDrag, withSound, type Sound } from '../sounds/sound';
 import { isFileDrag } from '../ui/pointer';
+import type { ProjectDispatch } from '../history/useProjectHistory';
 import { lengthInSteps, newPatternId, type ProjectAction, type ProjectState } from './projectState';
 
 /** Where in the playlist a sound was dropped. */
@@ -20,7 +21,7 @@ export interface SoundDropStatus {
 interface Options {
   engine: Pick<AudioEngine, 'loadSample'>;
   project: ProjectState;
-  dispatch: Dispatch<ProjectAction>;
+  dispatch: ProjectDispatch;
   onOpenPianoRoll: () => void;
 }
 
@@ -71,12 +72,19 @@ export function useSoundDrop({ engine, project, dispatch, onOpenPianoRoll }: Opt
     if (target.kind === 'melody') {
       const pattern = patterns.find((p) => p.id === target.patternId);
       if (pattern?.source !== 'melody') return;
-      dispatch({ type: 'openPattern', id: pattern.id });
-      dispatch({ type: 'pianoRoll', action: { type: 'setInstrument', instrument: withSound(pattern.instrument, sound) } });
+      dispatch(
+        [
+          { type: 'openPattern', id: pattern.id },
+          { type: 'pianoRoll', action: { type: 'setInstrument', instrument: withSound(pattern.instrument, sound) } },
+        ],
+        'instrument',
+      );
       onOpenPianoRoll();
       return;
     }
 
+    /** Undone together. */
+    const edits: ProjectAction[] = [];
     let patternId: string;
     let length: number;
     if (sound.kind === 'sample') {
@@ -85,18 +93,19 @@ export function useSoundDrop({ engine, project, dispatch, onOpenPianoRoll }: Opt
       const existing = patterns.find((p) => p.source === 'audio' && p.content.sample === sound.url);
       patternId = existing?.id ?? newPatternId();
       length = lengthInSteps({ source: 'audio', content }, sequencer.bpm);
-      if (!existing) dispatch({ type: 'addRecording', id: patternId, name: sound.name, content });
+      if (!existing) edits.push({ type: 'addRecording', id: patternId, name: sound.name, content });
     } else {
       patternId = newPatternId();
       length = pianoRoll.clip.length;
-      dispatch({ type: 'addPattern', id: patternId, source: 'melody', copy: false });
-      dispatch({ type: 'pianoRoll', action: { type: 'setInstrument', instrument: withSound(createInstrument(patternId), sound) } });
+      edits.push({ type: 'addPattern', id: patternId, source: 'melody', copy: false });
+      edits.push({ type: 'pianoRoll', action: { type: 'setInstrument', instrument: withSound(createInstrument(patternId), sound) } });
       onOpenPianoRoll();
     }
     const trackId = target.trackId ?? newTrackId();
-    if (target.trackId === null) dispatch({ type: 'arrangement', action: { type: 'addTrack', id: trackId } });
+    if (target.trackId === null) edits.push({ type: 'arrangement', action: { type: 'addTrack', id: trackId } });
     const clip = { id: newClipId(), trackId, patternId, start: target.start, length };
-    dispatch({ type: 'arrangement', action: { type: 'addClip', clip } });
+    edits.push({ type: 'arrangement', action: { type: 'addClip', clip } });
+    dispatch(edits, 'add sound');
   };
 
   return { dropSound, status };

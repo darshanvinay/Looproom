@@ -76,10 +76,10 @@ interface PianoRollProps {
   /** Owned by the project, which also keeps the engine in sync with it (useProjectSync). */
   state: PianoRollState;
   dispatch: Dispatch<PianoRollAction>;
+  /** Several edits that are undone together. */
+  dispatchTogether?: (actions: readonly PianoRollAction[]) => void;
   /** Whether this pattern is what's playing, so the playhead can follow along. */
   showPlayhead?: boolean;
-  /** False while the user is working in another window, so Delete doesn't remove notes here too. */
-  keysActive?: boolean;
   importedSounds?: readonly SampleChoice[];
   /** Add files dropped from outside the browser to the library. Gives the first one, or null if none could be used. */
   onImportFiles?: (data: DataTransfer) => Promise<Sound | null>;
@@ -91,8 +91,8 @@ export function PianoRoll({
   engine,
   state,
   dispatch,
+  dispatchTogether = (actions) => actions.forEach(dispatch),
   showPlayhead = true,
-  keysActive = true,
   importedSounds = [],
   onImportFiles,
   soundMissing = false,
@@ -115,23 +115,6 @@ export function PianoRoll({
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = topOfPitch(72);
   }, []);
-
-  // Delete / Backspace removes the selected notes, Escape deselects; not while typing in a field.
-  useEffect(() => {
-    if (!keysActive) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const ids = stateRef.current.selectedIds;
-      if (ids.length === 0 || (e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
-      if (e.key === 'Escape') {
-        dispatch({ type: 'select', id: null });
-      } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        e.preventDefault();
-        dispatch({ type: 'deleteNotes', ids });
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [dispatch, keysActive]);
 
   const endDrag = () => {
     const d = drag.current;
@@ -187,21 +170,22 @@ export function PianoRoll({
       return;
     }
     void engine.previewSample(sound.url).catch(() => {});
-    dispatch({ type: 'setInstrument', instrument: { ...next, volume: stateRef.current.instrument.volume } });
+    const setInstrument = { type: 'setInstrument', instrument: { ...next, volume: stateRef.current.instrument.volume } } as const;
     const { notes, length } = stateRef.current.clip;
-    if (notes.length > 0) return;
+    if (notes.length > 0) {
+      dispatch(setInstrument);
+      return;
+    }
     const start = Math.min(Math.floor(step), length - 1);
     const steps = Math.ceil((seconds * engine.bpm * STEPS_PER_BEAT) / 60);
-    dispatch({
-      type: 'addNote',
-      note: {
-        id: newNoteId(),
-        pitch: DEFAULT_ROOT_PITCH,
-        start,
-        duration: Math.min(Math.max(1, steps), length - start),
-        velocity: DEFAULT_VELOCITY,
-      },
-    });
+    const note = {
+      id: newNoteId(),
+      pitch: DEFAULT_ROOT_PITCH,
+      start,
+      duration: Math.min(Math.max(1, steps), length - start),
+      velocity: DEFAULT_VELOCITY,
+    };
+    dispatchTogether([setInstrument, { type: 'addNote', note }]);
     showNote(DEFAULT_ROOT_PITCH);
   };
 

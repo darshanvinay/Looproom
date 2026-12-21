@@ -14,5 +14,11 @@ export function useClipCommands(state: ArrangementState, dispatch: Dispatch<Arra
     if (selected.length === 0) return;
     dispatch({ type: 'setLoopRange', start: Math.min(...selected.map((c) => c.start)), end: arrangementEnd(selected) });
   }, [dispatch, clips, selectedIds]);
-  return { hasSelection: selectedIds.length > 0, duplicate, remove, loopSelection };
+  /** By `delta` steps, and `rows` tracks down. */
+  const move = useCallback(
+    (delta: number, rows: number) =>
+      dispatch({ type: 'moveClips', origins: clips.filter((c) => selectedIds.includes(c.id)), delta, rows }),
+    [dispatch, clips, selectedIds],
+  );
+  return { move, hasSelection: selectedIds.length > 0, duplicate, remove, loopSelection };
 }
