@@ -20,13 +20,13 @@ describe('pianoRollReducer', () => {
   it('starts with an empty 2-bar clip', () => {
     const state = createInitialPianoRoll();
     expect(state.clip).toEqual({ length: 32, notes: [] });
-    expect(state.selectedId).toBeNull();
+    expect(state.selectedIds).toEqual([]);
   });
 
   it('adds a note and selects it', () => {
     const state = run(add('a', 62, 4, 2, 90));
     expect(state.clip.notes).toEqual([{ id: 'a', pitch: 62, start: 4, duration: 2, velocity: 90 }]);
-    expect(state.selectedId).toBe('a');
+    expect(state.selectedIds).toEqual(['a']);
   });
 
   it('fits new notes into the clip and keyboard range', () => {
@@ -76,12 +76,12 @@ describe('pianoRollReducer', () => {
     let state = run(add('a'), add('b', 64));
     state = pianoRollReducer(state, { type: 'deleteNote', id: 'b' });
     expect(state.clip.notes.map((n) => n.id)).toEqual(['a']);
-    expect(state.selectedId).toBeNull();
+    expect(state.selectedIds).toEqual([]);
   });
 
   it('selects only existing notes', () => {
     const state = run(add('a'), { type: 'select', id: null });
-    expect(pianoRollReducer(state, { type: 'select', id: 'a' }).selectedId).toBe('a');
+    expect(pianoRollReducer(state, { type: 'select', id: 'a' }).selectedIds).toEqual(['a']);
     expect(pianoRollReducer(state, { type: 'select', id: 'zzz' })).toBe(state);
   });
 
@@ -108,5 +108,61 @@ describe('pianoRollReducer', () => {
     pianoRollReducer(state, { type: 'moveNote', id: 'a', pitch: 70, start: 3 });
     pianoRollReducer(state, { type: 'deleteNote', id: 'a' });
     expect(JSON.stringify(state)).toBe(before);
+  });
+
+  describe('multiple selection', () => {
+    const three = () => run(add('a', 60, 0, 2), add('b', 64, 4, 2), add('c', 67, 8, 4));
+
+    it('toggles notes in and out of the selection', () => {
+      let state = three(); // 'c' was added last, so it is selected
+      state = pianoRollReducer(state, { type: 'toggleSelect', id: 'a' });
+      expect(state.selectedIds).toEqual(['c', 'a']);
+      state = pianoRollReducer(state, { type: 'toggleSelect', id: 'c' });
+      expect(state.selectedIds).toEqual(['a']);
+      expect(pianoRollReducer(state, { type: 'toggleSelect', id: 'zzz' })).toBe(state);
+      expect(pianoRollReducer(state, { type: 'select', id: 'b' }).selectedIds).toEqual(['b']);
+    });
+
+    it('extends every selected note by the same amount', () => {
+      const state = three();
+      const origins = [note(state, 'b'), note(state, 'a'), note(state, 'c')];
+      const next = pianoRollReducer(state, { type: 'resizeNotes', origins, delta: 3 });
+      expect(next.clip.notes.map((n) => n.duration)).toEqual([5, 5, 7]);
+      expect(next.defaultDuration).toBe(5); // from the dragged note, 'b'
+      const shrunk = pianoRollReducer(state, { type: 'resizeNotes', origins, delta: -3 });
+      expect(shrunk.clip.notes.map((n) => n.duration)).toEqual([1, 1, 1]);
+    });
+
+    it('stops each note at the end of the clip when extending', () => {
+      const state = run(add('a', 60, 0, 2), add('b', 60, 28, 2));
+      const next = pianoRollReducer(state, { type: 'resizeNotes', origins: state.clip.notes, delta: 10 });
+      expect(next.clip.notes.map((n) => n.duration)).toEqual([12, 4]);
+    });
+
+    it('moves a group together, keeping its shape at the edges', () => {
+      const state = three();
+      const origins = state.clip.notes;
+      const moved = pianoRollReducer(state, { type: 'moveNotes', origins, deltaStep: 2, deltaPitch: 1 });
+      expect(moved.clip.notes.map((n) => [n.start, n.pitch])).toEqual([
+        [2, 61],
+        [6, 65],
+        [10, 68],
+      ]);
+      const pushed = pianoRollReducer(state, { type: 'moveNotes', origins, deltaStep: -5, deltaPitch: 100 });
+      expect(pushed.clip.notes.map((n) => [n.start, n.pitch])).toEqual([
+        [0, HIGHEST_PITCH - 7],
+        [4, HIGHEST_PITCH - 3],
+        [8, HIGHEST_PITCH],
+      ]);
+    });
+
+    it('sets velocity and deletes across the selection', () => {
+      let state = three();
+      state = pianoRollReducer(state, { type: 'setVelocities', ids: ['a', 'c'], velocity: 30 });
+      expect(state.clip.notes.map((n) => n.velocity)).toEqual([30, 100, 30]);
+      state = pianoRollReducer(state, { type: 'deleteNotes', ids: ['a', 'c'] });
+      expect(state.clip.notes.map((n) => n.id)).toEqual(['b']);
+      expect(state.selectedIds).toEqual([]);
+    });
   });
 });

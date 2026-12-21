@@ -72,9 +72,15 @@ src/pianoRoll/
   holding to draw its length.
 - Drag a note: move in pitch and time (auditions each new pitch).
 - Drag the right edge (8 px): resize. Minimum one step, never past the loop end.
-- Double-click, right-click, or select + Delete/Backspace: delete.
-- Velocity lane: click/drag on a note's column; or the Velocity slider for the
-  selected note. Note colour also shows velocity.
+- Shift-click notes to add them to (or remove them from) the selection.
+  Then drag the right edge of any selected note: every selected note grows
+  or shrinks by the same number of steps. Dragging a selected note's body
+  moves the whole group together. A plain click on one note collapses the
+  selection to it; Escape deselects. Shift-click on empty grid draws nothing.
+- Double-click, right-click, or select + Delete/Backspace: delete (Delete
+  removes every selected note).
+- Velocity lane: click/drag on a note's column; or the Velocity slider, which
+  sets every selected note. Note colour also shows velocity.
 
 ## Decisions
 
@@ -92,5 +98,5 @@ src/pianoRoll/
 
 ## Not built yet
 
-Arrangement, multiple melody tracks, multi-select/copy/paste, snap settings,
+Arrangement, multiple melody tracks, box/marquee selection, copy/paste, snap settings,
 synth presets, persistence.

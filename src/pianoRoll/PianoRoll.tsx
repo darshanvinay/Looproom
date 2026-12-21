@@ -20,6 +20,8 @@ import { Keyboard } from './Keyboard';
 import {
   BAR_OPTIONS,
   DEFAULT_VELOCITY,
+  HIGHEST_PITCH,
+  LOWEST_PITCH,
   STEPS_PER_BAR,
   createInitialPianoRoll,
   newNoteId,
@@ -29,8 +31,17 @@ import { useMelodySync, usePlayheadLine, type PianoRollEngine } from './usePiano
 
 /** What the pointer is doing between pointerdown and pointerup. */
 type Drag =
-  | { kind: 'move'; id: string; downStep: number; originStart: number; lastPitch: number }
-  | { kind: 'resize'; id: string }
+  | {
+      kind: 'move';
+      id: string;
+      /** The selected notes as they were at pointerdown; the whole group moves by one offset. */
+      origins: Note[];
+      downStep: number;
+      downPitch: number;
+      lastPitch: number;
+      moved: boolean;
+    }
+  | { kind: 'resize'; downStep: number; origins: Note[] }
   | { kind: 'create'; id: string; start: number; stretched: boolean }
   | { kind: 'velocity'; id: string };
 
@@ -55,7 +66,7 @@ const noteColor = (velocity: number) => `rgba(167, 139, 250, ${0.35 + 0.65 * (ve
 
 export function PianoRoll({ engine }: { engine: PianoRollEngine }) {
   const [state, dispatch] = useReducer(pianoRollReducer, undefined, () => createInitialPianoRoll());
-  const { clip, selectedId } = state;
+  const { clip, selectedIds } = state;
   useMelodySync(engine, state);
 
   const stateRef = useRef(state);
@@ -66,7 +77,10 @@ export function PianoRoll({ engine }: { engine: PianoRollEngine }) {
   usePlayheadLine(engine, clip.length, playheadLine);
 
   const gridWidth = clip.length * CELL_WIDTH;
-  const selected = clip.notes.find((n) => n.id === selectedId) ?? null;
+  const selectedSet = new Set(selectedIds);
+  const selectedNotes = clip.notes.filter((n) => selectedSet.has(n.id));
+  // The velocity slider shows the most recently selected note and sets all selected notes.
+  const primary = clip.notes.find((n) => n.id === selectedIds.at(-1)) ?? null;
   const preview = (pitch: number, velocity = DEFAULT_VELOCITY) => void engine.previewNote(pitch, velocity);
 
   // Open with C5..C2 in view rather than the top of the range.
@@ -74,20 +88,26 @@ export function PianoRoll({ engine }: { engine: PianoRollEngine }) {
     if (scroller.current) scroller.current.scrollTop = topOfPitch(72);
   }, []);
 
-  // Delete / Backspace removes the selected note, unless typing in a field.
+  // Delete / Backspace removes the selected notes, Escape deselects; not while typing in a field.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
-      const id = stateRef.current.selectedId;
-      if (!id || (e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
-      e.preventDefault();
-      dispatch({ type: 'deleteNote', id });
+      const ids = stateRef.current.selectedIds;
+      if (ids.length === 0 || (e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
+      if (e.key === 'Escape') {
+        dispatch({ type: 'select', id: null });
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        dispatch({ type: 'deleteNotes', ids });
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   const endDrag = () => {
+    const d = drag.current;
+    // A plain click (no drag) on a note inside a group selects just that note.
+    if (d?.kind === 'move' && !d.moved && d.origins.length > 1) dispatch({ type: 'select', id: d.id });
     drag.current = null;
   };
 
@@ -96,20 +116,36 @@ export function PianoRoll({ engine }: { engine: PianoRollEngine }) {
   const onGridPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     const { x, y } = relative(e);
-    const { clip: current, defaultDuration } = stateRef.current;
+    const { clip: current, defaultDuration, selectedIds: selection } = stateRef.current;
     const step = stepAtX(x, current.length);
     const pitch = pitchAtY(y);
     const noteEl = (e.target as HTMLElement).closest<HTMLElement>('[data-note-id]');
     const note = noteEl ? current.notes.find((n) => n.id === noteEl.dataset.noteId) : undefined;
 
     if (note) {
-      dispatch({ type: 'select', id: note.id });
-      const noteRight = (note.start + note.duration) * CELL_WIDTH;
-      drag.current =
-        noteRight - x <= RESIZE_HANDLE_PX
-          ? { kind: 'resize', id: note.id }
-          : { kind: 'move', id: note.id, downStep: step, originStart: note.start, lastPitch: note.pitch };
+      const onEdge = (note.start + note.duration) * CELL_WIDTH - x <= RESIZE_HANDLE_PX;
+      const wasSelected = selection.includes(note.id);
+      if (e.shiftKey && !onEdge) {
+        // Shift-click adds or removes a note from the selection; no drag.
+        dispatch({ type: 'toggleSelect', id: note.id });
+        if (!wasSelected) preview(note.pitch, note.velocity);
+        return;
+      }
+      // Grabbing a note outside the selection selects just it (or adds it, with Shift on an edge).
+      let ids: readonly string[] = selection;
+      if (!wasSelected) {
+        ids = e.shiftKey ? [...selection, note.id] : [note.id];
+        dispatch(e.shiftKey ? { type: 'toggleSelect', id: note.id } : { type: 'select', id: note.id });
+      }
+      // The grabbed note goes first: it's the one whose length becomes the default.
+      const origins = [note, ...current.notes.filter((n) => n.id !== note.id && ids.includes(n.id))];
+      drag.current = onEdge
+        ? { kind: 'resize', downStep: step, origins }
+        : { kind: 'move', id: note.id, origins, downStep: step, downPitch: pitch, lastPitch: note.pitch, moved: false };
       preview(note.pitch, note.velocity);
+    } else if (e.shiftKey) {
+      // Shift-click on empty space never draws a note, so a missed Shift-click can't add one.
+      return;
     } else {
       const id = newNoteId();
       const start = Math.min(Math.floor(step), current.length - 1);
@@ -127,24 +163,28 @@ export function PianoRoll({ engine }: { engine: PianoRollEngine }) {
     const d = drag.current;
     if (!d) return;
     const { x, y } = relative(e);
-    const { clip: current } = stateRef.current;
-    const step = stepAtX(x, current.length);
+    const step = stepAtX(x, stateRef.current.clip.length);
     switch (d.kind) {
       case 'move': {
-        const pitch = pitchAtY(y);
-        dispatch({ type: 'moveNote', id: d.id, pitch, start: d.originStart + Math.round(step - d.downStep) });
-        if (pitch !== d.lastPitch) {
-          d.lastPitch = pitch;
-          const note = current.notes.find((n) => n.id === d.id);
-          preview(pitch, note?.velocity);
+        const deltaStep = Math.round(step - d.downStep);
+        const deltaPitch = pitchAtY(y) - d.downPitch;
+        if (deltaStep === 0 && deltaPitch === 0 && !d.moved) break;
+        d.moved = true;
+        dispatch({ type: 'moveNotes', origins: d.origins, deltaStep, deltaPitch });
+        // Audition the grabbed note's new pitch, using the same clamp the reducer applies to the group.
+        const pitches = d.origins.map((o) => o.pitch);
+        const shift = Math.min(HIGHEST_PITCH - Math.max(...pitches), Math.max(LOWEST_PITCH - Math.min(...pitches), deltaPitch));
+        const grabbed = d.origins[0]!;
+        if (grabbed.pitch + shift !== d.lastPitch) {
+          d.lastPitch = grabbed.pitch + shift;
+          preview(d.lastPitch, grabbed.velocity);
         }
         break;
       }
-      case 'resize': {
-        const note = current.notes.find((n) => n.id === d.id);
-        if (note) dispatch({ type: 'resizeNote', id: d.id, duration: Math.round(step) - note.start });
+      case 'resize':
+        // Every selected note grows or shrinks by the same number of steps.
+        dispatch({ type: 'resizeNotes', origins: d.origins, delta: Math.round(step - d.downStep) });
         break;
-      }
       case 'create': {
         // A plain click keeps the default length; dragging out of the first cell draws the length.
         if (!d.stretched && Math.floor(step) === d.start) break;
@@ -168,12 +208,12 @@ export function PianoRoll({ engine }: { engine: PianoRollEngine }) {
   // ── Velocity lane ──────────────────────────────────────────────────
 
   const noteForLaneX = (x: number): Note | undefined => {
-    const { clip: current, selectedId: sel } = stateRef.current;
+    const { clip: current, selectedIds: sel } = stateRef.current;
     const step = stepAtX(x, current.length);
     const covering = current.notes.filter((n) => step >= n.start && step < n.start + n.duration);
     // Prefer the selected note, then the one that starts closest to the pointer.
     return (
-      covering.find((n) => n.id === sel) ??
+      covering.find((n) => sel.includes(n.id)) ??
       covering.sort((a, b) => Math.abs(step - a.start) - Math.abs(step - b.start))[0]
     );
   };
@@ -183,7 +223,7 @@ export function PianoRoll({ engine }: { engine: PianoRollEngine }) {
     const { x, y } = relative(e);
     const note = noteForLaneX(x);
     if (!note) return;
-    dispatch({ type: 'select', id: note.id });
+    if (!stateRef.current.selectedIds.includes(note.id)) dispatch({ type: 'select', id: note.id });
     dispatch({ type: 'setVelocity', id: note.id, velocity: velocityAtY(y) });
     drag.current = { kind: 'velocity', id: note.id };
     capture(e);
@@ -235,12 +275,15 @@ export function PianoRoll({ engine }: { engine: PianoRollEngine }) {
             max={127}
             step={1}
             aria-label="Selected note velocity"
-            disabled={!selected}
-            value={selected?.velocity ?? DEFAULT_VELOCITY}
-            onChange={(e) => selected && dispatch({ type: 'setVelocity', id: selected.id, velocity: Number(e.target.value) })}
+            disabled={!primary}
+            value={primary?.velocity ?? DEFAULT_VELOCITY}
+            onChange={(e) => dispatch({ type: 'setVelocities', ids: selectedIds, velocity: Number(e.target.value) })}
             className="w-28 accent-violet-400 disabled:opacity-30"
           />
-          <span className="w-7 tabular-nums text-neutral-400">{selected ? selected.velocity : '–'}</span>
+          <span className="w-7 tabular-nums text-neutral-400">{primary ? primary.velocity : '–'}</span>
+          {selectedNotes.length > 1 && (
+            <span className="text-violet-300">{selectedNotes.length} notes selected</span>
+          )}
         </label>
 
         <label className="flex items-center gap-2">
@@ -315,9 +358,9 @@ export function PianoRoll({ engine }: { engine: PianoRollEngine }) {
                   key={note.id}
                   data-note-id={note.id}
                   aria-label={`${noteName(note.pitch)} at ${positionLabel(note.start)}, ${note.duration} steps, velocity ${note.velocity}`}
-                  data-selected={note.id === selectedId || undefined}
+                  data-selected={selectedSet.has(note.id) || undefined}
                   className={`absolute cursor-grab overflow-hidden rounded-sm border text-[10px] leading-none text-white active:cursor-grabbing ${
-                    note.id === selectedId ? 'border-white' : 'border-violet-900'
+                    selectedSet.has(note.id) ? 'border-white' : 'border-violet-900'
                   }`}
                   style={{
                     left: note.start * CELL_WIDTH,
@@ -358,7 +401,7 @@ export function PianoRoll({ engine }: { engine: PianoRollEngine }) {
               {clip.notes.map((note) => (
                 <div
                   key={note.id}
-                  className={`pointer-events-none absolute bottom-0 rounded-t-sm ${note.id === selectedId ? 'bg-white' : 'bg-violet-400'}`}
+                  className={`pointer-events-none absolute bottom-0 rounded-t-sm ${selectedSet.has(note.id) ? 'bg-white' : 'bg-violet-400'}`}
                   style={{
                     left: note.start * CELL_WIDTH + 2,
                     width: Math.min(note.duration * CELL_WIDTH - 4, CELL_WIDTH - 8),
@@ -381,7 +424,7 @@ export function PianoRoll({ engine }: { engine: PianoRollEngine }) {
       </div>
 
       <p className="text-neutral-500">
-        Click or drag on the grid to draw a note · drag a note to move it · drag its right edge to resize · double-click,
+        Click or drag on the grid to draw a note · drag a note to move it · drag its right edge to resize · Shift-click to select several, then drag one edge to extend them all · double-click,
         right-click or Delete to remove · drag in the velocity lane to set loudness
       </p>
     </section>

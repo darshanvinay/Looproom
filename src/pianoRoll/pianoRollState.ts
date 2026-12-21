@@ -16,7 +16,8 @@ export const DEFAULT_MELODY_VOLUME = 0.7;
 
 export interface PianoRollState {
   clip: MelodyClip;
-  selectedId: string | null;
+  /** Selected notes, in the order they were selected. The last one is the "primary" note. */
+  selectedIds: readonly string[];
   /** Length used for the next new note: the last length the user drew or resized to. */
   defaultDuration: number;
   volume: number;
@@ -29,6 +30,13 @@ export type PianoRollAction =
   | { type: 'setVelocity'; id: string; velocity: number }
   | { type: 'deleteNote'; id: string }
   | { type: 'select'; id: string | null }
+  | { type: 'toggleSelect'; id: string }
+  /** Move a group by one offset. `origins` are the notes as they were when the drag began. */
+  | { type: 'moveNotes'; origins: readonly Note[]; deltaStep: number; deltaPitch: number }
+  /** Lengthen or shorten a group by one offset. The first origin is the note being dragged. */
+  | { type: 'resizeNotes'; origins: readonly Note[]; delta: number }
+  | { type: 'setVelocities'; ids: readonly string[]; velocity: number }
+  | { type: 'deleteNotes'; ids: readonly string[] }
   | { type: 'clear' }
   | { type: 'setBars'; bars: number }
   | { type: 'setVolume'; volume: number };
@@ -43,7 +51,7 @@ export function newNoteId(): string {
 export function createInitialPianoRoll(bars = 2): PianoRollState {
   return {
     clip: createEmptyClip(bars * STEPS_PER_BAR),
-    selectedId: null,
+    selectedIds: [],
     defaultDuration: 2,
     volume: DEFAULT_MELODY_VOLUME,
   };
@@ -90,13 +98,49 @@ function updateNote(state: PianoRollState, id: string, update: (note: Note) => N
   return { ...state, clip: { ...state.clip, notes } };
 }
 
+/** Apply `update` to each note named in `origins`; unchanged if nothing actually changed. */
+function updateNotes(
+  state: PianoRollState,
+  origins: readonly Note[],
+  update: (origin: Note, current: Note) => Note,
+): PianoRollState {
+  const byId = new Map(origins.map((o) => [o.id, o]));
+  let changed = false;
+  const notes = state.clip.notes.map((note) => {
+    const origin = byId.get(note.id);
+    if (!origin) return note;
+    const next = update(origin, note);
+    if (
+      next.pitch === note.pitch &&
+      next.start === note.start &&
+      next.duration === note.duration &&
+      next.velocity === note.velocity
+    ) {
+      return note;
+    }
+    changed = true;
+    return next;
+  });
+  return changed ? { ...state, clip: { ...state.clip, notes } } : state;
+}
+
+function deleteNotes(state: PianoRollState, ids: readonly string[]): PianoRollState {
+  const notes = state.clip.notes.filter((n) => !ids.includes(n.id));
+  if (notes.length === state.clip.notes.length) return state;
+  return {
+    ...state,
+    clip: { ...state.clip, notes },
+    selectedIds: state.selectedIds.filter((id) => !ids.includes(id)),
+  };
+}
+
 export function pianoRollReducer(state: PianoRollState, action: PianoRollAction): PianoRollState {
   const { length } = state.clip;
   switch (action.type) {
     case 'addNote': {
       if (state.clip.notes.some((n) => n.id === action.note.id)) return state;
       const note = fitNote(action.note, length);
-      return { ...state, clip: { ...state.clip, notes: [...state.clip.notes, note] }, selectedId: note.id };
+      return { ...state, clip: { ...state.clip, notes: [...state.clip.notes, note] }, selectedIds: [note.id] };
     }
     case 'moveNote':
       return updateNote(state, action.id, (note) => fitNote({ ...note, pitch: action.pitch, start: action.start }, length));
@@ -111,20 +155,53 @@ export function pianoRollReducer(state: PianoRollState, action: PianoRollAction)
     case 'setVelocity':
       if (!Number.isFinite(action.velocity)) return state;
       return updateNote(state, action.id, (note) => ({ ...note, velocity: clampVelocity(action.velocity) }));
-    case 'deleteNote': {
-      const notes = state.clip.notes.filter((n) => n.id !== action.id);
-      if (notes.length === state.clip.notes.length) return state;
-      return {
-        ...state,
-        clip: { ...state.clip, notes },
-        selectedId: state.selectedId === action.id ? null : state.selectedId,
-      };
+    case 'deleteNote':
+      return deleteNotes(state, [action.id]);
+    case 'deleteNotes':
+      return deleteNotes(state, action.ids);
+    case 'select': {
+      if (action.id === null) return state.selectedIds.length === 0 ? state : { ...state, selectedIds: [] };
+      if (!state.clip.notes.some((n) => n.id === action.id)) return state;
+      if (state.selectedIds.length === 1 && state.selectedIds[0] === action.id) return state;
+      return { ...state, selectedIds: [action.id] };
     }
-    case 'select':
-      if (action.id !== null && !state.clip.notes.some((n) => n.id === action.id)) return state;
-      return state.selectedId === action.id ? state : { ...state, selectedId: action.id };
+    case 'toggleSelect': {
+      if (!state.clip.notes.some((n) => n.id === action.id)) return state;
+      const selectedIds = state.selectedIds.includes(action.id)
+        ? state.selectedIds.filter((id) => id !== action.id)
+        : [...state.selectedIds, action.id];
+      return { ...state, selectedIds };
+    }
+    case 'moveNotes': {
+      const origins = action.origins.filter((o) => state.clip.notes.some((n) => n.id === o.id));
+      if (origins.length === 0) return state;
+      // Clamp the shared offset so the whole group stays inside the clip and keyboard,
+      // keeping the notes' spacing instead of squashing them against an edge.
+      const minStart = Math.min(...origins.map((o) => o.start));
+      const maxEnd = Math.max(...origins.map((o) => o.start + o.duration));
+      const minPitch = Math.min(...origins.map((o) => o.pitch));
+      const maxPitch = Math.max(...origins.map((o) => o.pitch));
+      const dStep = clamp(Math.round(action.deltaStep), -minStart, length - maxEnd);
+      const dPitch = clamp(Math.round(action.deltaPitch), LOWEST_PITCH - minPitch, HIGHEST_PITCH - maxPitch);
+      return updateNotes(state, origins, (o, note) => ({ ...note, start: o.start + dStep, pitch: o.pitch + dPitch }));
+    }
+    case 'resizeNotes': {
+      const delta = Math.round(action.delta);
+      const next = updateNotes(state, action.origins, (o, note) => ({
+        ...note,
+        duration: clamp(o.duration + delta, 1, length - note.start),
+      }));
+      const lead = next.clip.notes.find((n) => n.id === action.origins[0]?.id);
+      return lead && lead.duration !== next.defaultDuration ? { ...next, defaultDuration: lead.duration } : next;
+    }
+    case 'setVelocities': {
+      if (!Number.isFinite(action.velocity)) return state;
+      const velocity = clampVelocity(action.velocity);
+      const origins = state.clip.notes.filter((n) => action.ids.includes(n.id));
+      return updateNotes(state, origins, (_, note) => ({ ...note, velocity }));
+    }
     case 'clear':
-      return { ...state, clip: { ...state.clip, notes: [] }, selectedId: null };
+      return { ...state, clip: { ...state.clip, notes: [] }, selectedIds: [] };
     case 'setBars': {
       if (!Number.isInteger(action.bars) || action.bars < 1) return state;
       const newLength = action.bars * STEPS_PER_BAR;
@@ -132,8 +209,8 @@ export function pianoRollReducer(state: PianoRollState, action: PianoRollAction)
       const notes = state.clip.notes
         .filter((n) => n.start < newLength)
         .map((n) => ({ ...n, duration: Math.min(n.duration, newLength - n.start) }));
-      const selectedId = notes.some((n) => n.id === state.selectedId) ? state.selectedId : null;
-      return { ...state, clip: { length: newLength, notes }, selectedId };
+      const selectedIds = state.selectedIds.filter((id) => notes.some((n) => n.id === id));
+      return { ...state, clip: { length: newLength, notes }, selectedIds };
     }
     case 'setVolume':
       if (!Number.isFinite(action.volume)) return state;

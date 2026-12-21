@@ -161,4 +161,94 @@ describe('PianoRoll', () => {
     await act(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     expect(line.hidden).toBe(true);
   });
+
+  describe('multiple selection', () => {
+    const notesEls = () => [...document.querySelectorAll<HTMLElement>('[data-note-id]')];
+    const selectedCount = () => document.querySelectorAll('[data-selected]').length;
+
+    function drawThree() {
+      draw(0, 60); // 2 steps each
+      draw(4, 64);
+      draw(8, 67);
+    }
+
+    it('shift-click adds and removes notes from the selection', () => {
+      drawThree(); // the last drawn note is selected
+      fireEvent.pointerDown(notesEls()[0]!, { button: 0, shiftKey: true, ...at(0, 60) });
+      fireEvent.pointerUp(grid());
+      fireEvent.pointerDown(notesEls()[1]!, { button: 0, shiftKey: true, ...at(4, 64) });
+      fireEvent.pointerUp(grid());
+      expect(selectedCount()).toBe(3);
+      expect(screen.getByText('3 notes selected')).toBeTruthy();
+      fireEvent.pointerDown(notesEls()[1]!, { button: 0, shiftKey: true, ...at(4, 64) });
+      fireEvent.pointerUp(grid());
+      expect(selectedCount()).toBe(2);
+      expect(notes()).toHaveLength(3); // Shift-clicks never add or move notes
+      expect(notes().map((n) => n.start)).toEqual([0, 4, 8]);
+    });
+
+    it('dragging one selected edge extends every selected note', () => {
+      drawThree();
+      fireEvent.pointerDown(notesEls()[0]!, { button: 0, shiftKey: true, ...at(0, 60) });
+      fireEvent.pointerUp(grid());
+      // Grab the right edge of the first note (ends at step 2) and pull it 3 steps right.
+      const y = at(0, 60).clientY;
+      fireEvent.pointerDown(notesEls()[0]!, { button: 0, clientX: 2 * CELL_WIDTH - 3, clientY: y });
+      fireEvent.pointerMove(grid(), { clientX: 5 * CELL_WIDTH - 3, clientY: y });
+      fireEvent.pointerUp(grid());
+      expect(notes().map((n) => n.duration)).toEqual([5, 2, 5]); // the unselected middle note is untouched
+      expect(selectedCount()).toBe(2);
+    });
+
+    it('drags the whole selection together', () => {
+      drawThree();
+      fireEvent.pointerDown(notesEls()[0]!, { button: 0, shiftKey: true, ...at(0, 60) });
+      fireEvent.pointerUp(grid());
+      fireEvent.pointerDown(notesEls()[0]!, { button: 0, ...at(0, 60) });
+      fireEvent.pointerMove(grid(), at(1, 62));
+      fireEvent.pointerUp(grid());
+      expect(notes().map((n) => [n.start, n.pitch])).toEqual([
+        [1, 62],
+        [4, 64],
+        [9, 69],
+      ]);
+    });
+
+    it('a plain click on one note of a group selects just it', () => {
+      drawThree();
+      fireEvent.pointerDown(notesEls()[0]!, { button: 0, shiftKey: true, ...at(0, 60) });
+      fireEvent.pointerUp(grid());
+      fireEvent.pointerDown(notesEls()[0]!, { button: 0, ...at(0, 60) });
+      fireEvent.pointerUp(grid());
+      expect(selectedCount()).toBe(1);
+    });
+
+    it('Delete removes all selected notes, Escape deselects', () => {
+      drawThree();
+      fireEvent.pointerDown(notesEls()[0]!, { button: 0, shiftKey: true, ...at(0, 60) });
+      fireEvent.pointerUp(grid());
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(selectedCount()).toBe(0);
+      fireEvent.pointerDown(notesEls()[0]!, { button: 0, shiftKey: true, ...at(0, 60) });
+      fireEvent.pointerUp(grid());
+      fireEvent.pointerDown(notesEls()[2]!, { button: 0, shiftKey: true, ...at(8, 67) });
+      fireEvent.pointerUp(grid());
+      fireEvent.keyDown(document.body, { key: 'Delete' });
+      expect(notes().map((n) => n.pitch)).toEqual([64]);
+    });
+
+    it('the velocity slider sets every selected note', () => {
+      drawThree();
+      fireEvent.pointerDown(notesEls()[0]!, { button: 0, shiftKey: true, ...at(0, 60) });
+      fireEvent.pointerUp(grid());
+      fireEvent.change(screen.getByRole('slider', { name: 'Selected note velocity' }), { target: { value: '50' } });
+      expect(notes().map((n) => n.velocity)).toEqual([50, 100, 50]);
+    });
+
+    it('shift-click on empty grid does not draw a note', () => {
+      fireEvent.pointerDown(grid(), { button: 0, shiftKey: true, ...at(3, 60) });
+      fireEvent.pointerUp(grid());
+      expect(notes()).toEqual([]);
+    });
+  });
 });
