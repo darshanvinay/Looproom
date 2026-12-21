@@ -228,6 +228,14 @@ export class AudioEngine {
     this.previews.play(buffer, this.context.currentTime, gain);
   }
 
+  /**
+   * Load a sample ahead of using it, and say how many seconds it lasts. Unlike
+   * a preview this never waits for the browser to allow audio.
+   */
+  async loadSample(url: string): Promise<number> {
+    return (await this.samples.load(url)).duration;
+  }
+
   stopPreview(): void {
     this.previewGeneration++;
     this.previews.stopAll();

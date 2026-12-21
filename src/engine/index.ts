@@ -10,6 +10,7 @@ export {
 } from './pattern';
 export { SampleLoadError, assetIdOf, assetUrl, type AssetReader } from './sampleLibrary';
 export {
+  DEFAULT_ROOT_PITCH,
   INSTRUMENT_LIMITS,
   WAVEFORMS,
   createSamplerSettings,

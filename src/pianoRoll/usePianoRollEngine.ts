@@ -14,7 +14,9 @@ export type PianoRollEngine = Pick<
   | 'previewNote'
   | 'noteOn'
   | 'noteOff'
+  | 'loadSample'
   | 'previewSample'
+  | 'bpm'
   | 'auditionInstrument'
   | 'playheadPosition'
 >;

@@ -10,6 +10,11 @@ export function pointerY(e: { currentTarget: HTMLElement; clientY: number }): nu
   return e.clientY - e.currentTarget.getBoundingClientRect().top;
 }
 
+/** Whether a drag brings files from outside the browser, e.g. from Finder. */
+export function isFileDrag(e: { dataTransfer: DataTransfer | null }): boolean {
+  return e.dataTransfer?.types.includes('Files') ?? false;
+}
+
 /** Keep receiving moves after the pointer leaves the element. */
 export function capturePointer(e: PointerEvent<HTMLElement>): void {
   try {

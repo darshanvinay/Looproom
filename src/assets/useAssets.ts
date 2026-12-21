@@ -16,7 +16,8 @@ export interface AssetsState {
 
 export interface Assets extends AssetsState {
   retry: () => void;
-  importFiles: (files: Promise<ImportFile[]> | ImportFile[]) => Promise<void>;
+  /** Null if it couldn't be done, or another import is still running. */
+  importFiles: (files: Promise<ImportFile[]> | ImportFile[]) => Promise<ImportResult | null>;
   rename: (asset: AssetMetadata, name: string) => Promise<void>;
   /** True if it was deleted. */
   remove: (id: AssetId) => Promise<boolean>;
@@ -51,7 +52,7 @@ export function useAssets(library: AssetLibrary): Assets {
 
   const importFiles = useCallback(
     async (incoming: Promise<ImportFile[]> | ImportFile[]) => {
-      if (importing.current) return;
+      if (importing.current) return null;
       importing.current = true;
       update({ lastImport: null, error: null, progress: { done: 0, total: 0 } });
       try {
@@ -61,8 +62,10 @@ export function useAssets(library: AssetLibrary): Assets {
         const lastImport = await library.import(files, (done) => update({ progress: { done, total } }));
         update({ lastImport });
         await reload();
+        return lastImport;
       } catch (error) {
         update({ error: message(error) });
+        return null;
       } finally {
         importing.current = false;
         update({ progress: null });

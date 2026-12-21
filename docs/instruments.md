@@ -2,7 +2,8 @@
 
 Every melody has its own instrument: a synth preset, or any sample played by
 the sampler. Pick one from the list in the piano roll, or drag a sound there
-from the browser.
+from the browser panel. An audio file dropped there from outside the app is
+imported and then used. Holding either over the Piano roll tab opens the window.
 
 ## Settings and players
 
@@ -40,6 +41,9 @@ sampler:  sample at a playback rate ─────-> envelope ─┴─► volu
 - **A note follows its length** unless "Always play to the end" is on.
 - **No stuck notes:** `stop()` ends held notes, pressing a held key again lets
   go of the first, and a key let go before audio has started plays a short note.
+- **An empty melody gets a first note** when a sample is dropped on it: C4, as
+  long as the sample, where it was dropped. Without it a drop shows nothing new
+  in the grid. A melody with notes only changes its sound.
 - **A sound is loaded before it is assigned**, so a damaged file leaves the
   melody as it was.
 - **Missing sounds:** the sampler is silent and tries again each time playback

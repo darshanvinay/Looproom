@@ -2,6 +2,8 @@ import { useRef, type ReactNode } from 'react';
 import { usePositionReadout } from '../arrangement/useArrangementEngine';
 import type { AudioEngine, PlaybackMode } from '../engine';
 import { Icon, type IconName } from '../ui/Icon';
+import { isSoundDrag } from '../sounds/sound';
+import { isFileDrag } from '../ui/pointer';
 import { FOCUS, LCD, RAISED, RAISED_ON } from '../ui/styles';
 import type { LibraryPattern } from './projectState';
 import { TempoField } from './TempoField';
@@ -150,6 +152,10 @@ export function Toolbar(props: ToolbarProps) {
             type="button"
             aria-current={editor === id ? 'page' : undefined}
             onClick={() => props.onToggleEditor(id)}
+            // Holding a sound over the tab opens the window, so it can be dropped there.
+            onDragEnter={(e) => {
+              if (id === 'pianoRoll' && editor !== id && (isSoundDrag(e.dataTransfer) || isFileDrag(e))) props.onToggleEditor(id);
+            }}
             className={tab(editor === id)}
           >
             <Icon name={icon} />

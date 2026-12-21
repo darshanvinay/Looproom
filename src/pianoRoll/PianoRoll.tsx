@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type DragEvent, type PointerEvent } from 'react';
-import { isBlackKey, noteName, type Note } from '../engine';
+import { DEFAULT_ROOT_PITCH, isBlackKey, noteName, type Note } from '../engine';
 import {
   CELL_WIDTH,
   GRID_HEIGHT,
@@ -17,6 +17,7 @@ import {
   velocityAtY,
 } from './geometry';
 import { droppedSound, isSoundDrag, withSound, type Sound } from '../sounds/sound';
+import { isFileDrag } from '../ui/pointer';
 import { FLAT } from '../ui/styles';
 import { InstrumentPanel, type SampleChoice } from './InstrumentPanel';
 import { Keyboard } from './Keyboard';
@@ -80,6 +81,8 @@ interface PianoRollProps {
   /** False while the user is working in another window, so Delete doesn't remove notes here too. */
   keysActive?: boolean;
   importedSounds?: readonly SampleChoice[];
+  /** Add files dropped from outside the browser to the library. Gives the first one, or null if none could be used. */
+  onImportFiles?: (data: DataTransfer) => Promise<Sound | null>;
   /** The melody's imported sound is gone from the library. */
   soundMissing?: boolean;
 }
@@ -91,6 +94,7 @@ export function PianoRoll({
   showPlayhead = true,
   keysActive = true,
   importedSounds = [],
+  onImportFiles,
   soundMissing = false,
 }: PianoRollProps) {
   const { clip, selectedIds, instrument } = state;
@@ -99,6 +103,7 @@ export function PianoRoll({
   stateRef.current = state;
   const drag = useRef<Drag | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const gridArea = useRef<HTMLDivElement>(null);
   const playheadLine = useRef<HTMLDivElement>(null);
   usePlayheadLine(engine, clip.length, showPlayhead, playheadLine);
 
@@ -142,8 +147,21 @@ export function PianoRoll({
   const latestChoice = useRef(0);
   useEffect(() => setSoundError(null), [instrument.id]);
 
-  /** Play the sound, and use it if that works. */
-  const chooseSound = async (sound: Sound) => {
+  /** Bring C4, where a sample plays at its original pitch, into view. */
+  const showNote = (pitch: number) => {
+    const view = scroller.current;
+    if (!view) return;
+    const top = topOfPitch(pitch);
+    const height = view.clientHeight - RULER_HEIGHT - VELOCITY_LANE_HEIGHT;
+    if (top < view.scrollTop || top + ROW_HEIGHT > view.scrollTop + height) view.scrollTop = top - height / 2;
+  };
+
+  /**
+   * Use the sound for this melody if it can be loaded, and play it once. An
+   * empty melody also gets a first note, at `step`, as long as the sample:
+   * otherwise there would be nothing to see or play yet.
+   */
+  const chooseSound = async (sound: Sound, step = 0) => {
     const choice = ++latestChoice.current;
     setSoundError(null);
     const next = withSound(instrument, sound);
@@ -152,31 +170,60 @@ export function PianoRoll({
       void engine.auditionInstrument(next);
       return;
     }
-    let failed = false;
+    let seconds: number | null = null;
     try {
-      await engine.previewSample(sound.url);
+      seconds = await engine.loadSample(sound.url);
     } catch (error) {
       console.warn('Looproom: could not load a sound for the sampler', error);
-      failed = true;
     }
     // While it loaded, the user may have picked another sound or opened another melody.
     if (choice !== latestChoice.current || stateRef.current.instrument.id !== instrument.id) return;
-    if (failed) setSoundError(`"${sound.name}" can't be played. The file may be missing or damaged.`);
-    else dispatch({ type: 'setInstrument', instrument: { ...next, volume: stateRef.current.instrument.volume } });
+    if (seconds === null) {
+      setSoundError(`"${sound.name}" can't be played. The file may be missing or damaged.`);
+      return;
+    }
+    void engine.previewSample(sound.url).catch(() => {});
+    dispatch({ type: 'setInstrument', instrument: { ...next, volume: stateRef.current.instrument.volume } });
+    const { notes, length } = stateRef.current.clip;
+    if (notes.length > 0) return;
+    const start = Math.min(Math.floor(step), length - 1);
+    const steps = Math.ceil((seconds * engine.bpm * STEPS_PER_BEAT) / 60);
+    dispatch({
+      type: 'addNote',
+      note: {
+        id: newNoteId(),
+        pitch: DEFAULT_ROOT_PITCH,
+        start,
+        duration: Math.min(Math.max(1, steps), length - start),
+        velocity: DEFAULT_VELOCITY,
+      },
+    });
+    showNote(DEFAULT_ROOT_PITCH);
   };
 
   const onDragOver = (e: DragEvent) => {
-    if (!isSoundDrag(e.dataTransfer)) return;
+    if (!isSoundDrag(e.dataTransfer) && !(onImportFiles && isFileDrag(e))) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
     setDropping(true);
   };
   const onDrop = (e: DragEvent) => {
     setDropping(false);
+    // Dropped beside the notes, on the sound's settings: the melody's first note goes at the start.
+    const rect = gridArea.current?.getBoundingClientRect();
+    const overNotes = (e.target as HTMLElement).closest('[data-testid="note-grid"]') !== null;
+    const step = rect && overNotes ? stepAtX(e.clientX - rect.left, clip.length) : 0;
     const sound = droppedSound(e.dataTransfer);
-    if (!sound) return;
-    e.preventDefault();
-    void chooseSound(sound);
+    if (sound) {
+      e.preventDefault();
+      void chooseSound(sound, step);
+    } else if (onImportFiles && isFileDrag(e)) {
+      e.preventDefault();
+      void onImportFiles(e.dataTransfer).then((imported) => {
+        if (imported) void chooseSound(imported, step);
+        else setSoundError('That could not be imported. Use a WAV or MP3 file.');
+      });
+    }
   };
 
   // ── Note grid ──────────────────────────────────────────────────────
@@ -363,6 +410,7 @@ export function PianoRoll({
           <div className="flex">
             <Keyboard onPress={(pitch) => void engine.noteOn(pitch, DEFAULT_VELOCITY)} onRelease={(pitch) => engine.noteOff(pitch)} />
             <div
+              ref={gridArea}
               data-testid="note-grid"
               className="relative cursor-crosshair touch-none select-none"
               style={{ width: gridWidth, height: GRID_HEIGHT }}

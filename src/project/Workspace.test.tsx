@@ -52,6 +52,7 @@ function createFakeEngine() {
     previewNote: vi.fn(async () => {}),
     setMetronomeEnabled: vi.fn(),
     previewSample: vi.fn(async (_url: string) => {}),
+    loadSample: vi.fn(async (_url: string) => 1),
     stopPreview: vi.fn(),
     unloadSample: vi.fn(),
   };
@@ -636,6 +637,19 @@ describe('Imported sounds', () => {
     expect(assetStore.audio.size).toBe(0);
     expect(engine.unloadSample).toHaveBeenCalledWith(`asset:${id}`);
     screen.getByText(/^Drop WAV or MP3 files/);
+  });
+
+  it('takes an audio file dropped straight on the piano roll', async () => {
+    const files = [wavFile('Vox.wav')];
+    const dataTransfer = { types: ['Files'], files, items: [], getData: () => '' };
+    fireEvent.dragEnter(button('Piano roll'), { dataTransfer }); // holding it over the tab opens the window
+    const grid = screen.getByTestId('note-grid');
+    fireEvent.dragOver(grid, { dataTransfer });
+    fireEvent.drop(grid, { dataTransfer });
+    await vi.waitFor(() => expect(engine.setMelodyInstrument.mock.lastCall).toMatchObject([{ type: 'sampler', name: 'Vox' }]));
+    expect(assetStore.audio.size).toBe(1);
+    fireEvent.drop(grid, { dataTransfer: { ...dataTransfer, files: [new File(['x'], 'notes.txt')] } });
+    await vi.waitFor(() => screen.getByText(/could not be imported/));
   });
 
   it('plays a melody with an imported sound, and says so when the sound is deleted', async () => {

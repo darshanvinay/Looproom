@@ -5,6 +5,7 @@ import { snapFloor } from '../arrangement/geometry';
 import { usePlaybackEnd, type ArrangementEngine } from '../arrangement/useArrangementEngine';
 import { useClipCommands } from '../arrangement/useClipCommands';
 import type { AssetLibrary } from '../assets/assetLibrary';
+import { filesFromDrop } from '../assets/importFiles';
 import { useAssets } from '../assets/useAssets';
 import { assetUrl, samplesOf, type AudioEngine, type PlaybackMode, type TrackSource } from '../engine';
 import { Mixer } from '../mixer/Mixer';
@@ -13,7 +14,7 @@ import type { PianoRollAction } from '../pianoRoll/pianoRollState';
 import { Sequencer } from '../sequencer/Sequencer';
 import type { SequencerAction } from '../sequencer/sequencerState';
 import { useSpaceBar, useTransport } from '../sequencer/useSequencerEngine';
-import { createInstrument, isMissingSound } from '../sounds/sound';
+import { createInstrument, isMissingSound, type Sound } from '../sounds/sound';
 import { Menu } from '../ui/Menu';
 import { FLAT } from '../ui/styles';
 import { Browser } from './Browser';
@@ -34,7 +35,7 @@ const AUTOSAVE_LABELS: Record<AutosaveStatus, string> = {
 /** One line at the bottom of the screen about what the open window does. */
 const HINTS: Record<EditorId | 'playlist', string> = {
   playlist: 'Click a clip to open it. Drag it to move it, or below the last track to play it at the same time. Drag its right edge to change its length.',
-  pianoRoll: 'Click to draw a note, right-click to delete it. Drag a sound here from the browser to play the melody with it.',
+  pianoRoll: 'Click to draw a note, right-click to delete it. Drag a sound or an audio file here to play the melody with it.',
   channelRack: 'Click a step to turn it on or off. Click a name to hear that sound.',
   mixer: 'Drag a fader to set a level. Track levels, mute and solo are heard when SONG is on.',
 };
@@ -106,6 +107,11 @@ export function Workspace({ engine, store, assetLibrary, restored }: WorkspacePr
 
   const { arrangement, patterns, openPatternIds } = project;
   const importedSounds = useMemo(() => assets.assets.map((a) => ({ url: assetUrl(a.id), name: a.name })), [assets.assets]);
+  const importDropped = async (data: DataTransfer): Promise<Sound | null> => {
+    const result = await assets.importFiles(filesFromDrop(data));
+    const asset = result?.added[0] ?? result?.duplicates[0];
+    return asset ? { kind: 'sample', url: assetUrl(asset.id), name: asset.name } : null;
+  };
   // Not while the library is loading: nothing is missing until we know what's there.
   const silentPatternIds = useMemo(
     () =>
@@ -348,6 +354,7 @@ export function Workspace({ engine, store, assetLibrary, restored }: WorkspacePr
                     showPlayhead={mode === 'pattern'}
                     keysActive={activePane === 'editor'}
                     importedSounds={importedSounds}
+                    onImportFiles={importDropped}
                     soundMissing={silentPatternIds.has(openPatternIds.melody)}
                   />
                 </EditorWindow>

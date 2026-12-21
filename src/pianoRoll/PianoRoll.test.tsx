@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InstrumentConfig, MelodyClip } from '../engine';
 import { dragSound, type Sound } from '../sounds/sound';
@@ -24,6 +24,8 @@ function createFakeEngine() {
     noteOn: vi.fn(async () => {}),
     noteOff: vi.fn(),
     previewSample: vi.fn(async (_url: string) => {}),
+    loadSample: vi.fn(async (_url: string) => 1),
+    bpm: 120,
     auditionInstrument: vi.fn(async () => {}),
   };
   return engine;
@@ -278,7 +280,7 @@ describe('PianoRoll', () => {
 
 describe('melody sound', () => {
   /** Drag a sound from the browser and drop it on the notes. */
-  const drop = (sound: Sound) => {
+  const drop = (sound: Sound, step = 0) => {
     const data = new Map<string, string>();
     const dataTransfer = {
       setData: (type: string, value: string) => void data.set(type, value),
@@ -290,7 +292,12 @@ describe('melody sound', () => {
     dragSound(dataTransfer, sound);
     fireEvent.dragOver(grid(), { dataTransfer });
     screen.getByText(/^Drop to play/);
-    return act(async () => void fireEvent.drop(grid(), { dataTransfer }));
+    return act(async () => {
+      // jsdom's drag events have no pointer position.
+      const event = createEvent.drop(grid(), { dataTransfer });
+      Object.defineProperty(event, 'clientX', { value: step * CELL_WIDTH + 2 });
+      fireEvent(grid(), event);
+    });
   };
   const vox: Sound = { kind: 'sample', url: 'asset:vox', name: 'Vox' };
   const volume = () => screen.getByRole('slider', { name: 'Piano roll volume' });
@@ -310,6 +317,19 @@ describe('melody sound', () => {
     expect(screen.queryByText(/^Drop to play/)).toBeNull();
   });
 
+  it('starts an empty melody with a note as long as the sample, where it was dropped', async () => {
+    await drop(vox, 5);
+    expect(notes()).toMatchObject([{ pitch: 60, start: 5, duration: 8 }]); // 1 s at 120 BPM
+    await drop({ ...vox, url: 'asset:other' }, 9);
+    expect(notes()).toHaveLength(1); // only the sound changes now
+  });
+
+  it('assigns the sound even if the browser is not letting audio start yet', async () => {
+    engine.previewSample.mockReturnValueOnce(new Promise(() => {}));
+    await drop(vox);
+    expect(engine.instrument!.name).toBe('Vox');
+  });
+
   it('edits the sampler', async () => {
     await drop(vox);
     fireEvent.change(screen.getByLabelText('Root note'), { target: { value: '48' } });
@@ -320,7 +340,7 @@ describe('melody sound', () => {
 
   it('keeps the old sound and says why when a file cannot be played', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    engine.previewSample.mockRejectedValueOnce(new Error('damaged'));
+    engine.loadSample.mockRejectedValueOnce(new Error('damaged'));
     await drop(vox);
     expect(screen.getByRole('alert').textContent).toMatch(/"Vox" can't be played/);
     expect(engine.instrument!.type).toBe('synth');

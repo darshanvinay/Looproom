@@ -7,6 +7,7 @@ import type { Assets } from '../assets/useAssets';
 import { SYNTH_PRESETS, type SynthPreset } from '../engine';
 import { dragSound } from '../sounds/sound';
 import { INSTRUMENTS } from '../sequencer/instruments';
+import { isFileDrag } from '../ui/pointer';
 import { FOCUS } from '../ui/styles';
 import { Folder, ROW } from './BrowserFolder';
 import { ImportedSounds, type PreviewState } from './ImportedSounds';
@@ -29,8 +30,6 @@ interface BrowserProps {
   onPreviewAsset: (asset: AssetMetadata) => Promise<void>;
   onAssetRemoved: (asset: AssetMetadata) => void;
 }
-
-const hasFiles = (e: { dataTransfer: DataTransfer | null }) => e.dataTransfer?.types.includes('Files') ?? false;
 
 /** The left panel: this project's patterns the sounds that come with the app, and the user's own. */
 export function Browser({
@@ -68,14 +67,14 @@ export function Browser({
   };
 
   const onDragOver = (e: DragEvent) => {
-    if (!hasFiles(e)) return;
+    if (!isFileDrag(e)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
     setDropping(true);
   };
   const onDrop = (e: DragEvent) => {
     setDropping(false);
-    if (!hasFiles(e)) return;
+    if (!isFileDrag(e)) return;
     e.preventDefault();
     void assets.importFiles(filesFromDrop(e.dataTransfer));
   };
@@ -187,7 +186,7 @@ export function Browser({
 function useMissedDropGuard() {
   useEffect(() => {
     const ignore = (e: globalThis.DragEvent) => {
-      if (e.defaultPrevented || !hasFiles(e)) return;
+      if (e.defaultPrevented || !isFileDrag(e)) return;
       e.preventDefault();
       e.dataTransfer!.dropEffect = 'none';
     };
