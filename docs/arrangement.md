@@ -116,5 +116,5 @@ Two tracks sharing one source aren't supported yet.
 
 ## Not built yet
 
-Undo, saving, renaming or deleting patterns, dragging a clip's left edge, and
+Undo, renaming or deleting patterns, dragging a clip's left edge, and
 adding or reordering tracks.
