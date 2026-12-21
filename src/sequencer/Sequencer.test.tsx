@@ -2,8 +2,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Pattern } from '../engine';
+import { useReducer } from 'react';
+import { INSTRUMENTS, STEP_COUNT } from './instruments';
 import { Sequencer } from './Sequencer';
-import type { SequencerEngine } from './useSequencerEngine';
+import { createInitialState, sequencerReducer } from './sequencerState';
+import { useEngineSync, type SequencerEngine } from './useSequencerEngine';
 
 /** A stand-in engine that records what the UI asks of it. */
 function createFakeEngine() {
@@ -33,11 +36,20 @@ function createFakeEngine() {
   return engine;
 }
 
+/** Owns the state and engine sync, as the project does in the app. */
+function Harness({ engine }: { engine: SequencerEngine }) {
+  const [state, dispatch] = useReducer(sequencerReducer, undefined, () =>
+    createInitialState(INSTRUMENTS.map((i) => i.id), STEP_COUNT),
+  );
+  useEngineSync(engine, state);
+  return <Sequencer engine={engine} state={state} dispatch={dispatch} />;
+}
+
 let engine: ReturnType<typeof createFakeEngine>;
 
 beforeEach(() => {
   engine = createFakeEngine();
-  render(<Sequencer engine={engine as unknown as SequencerEngine} />);
+  render(<Harness engine={engine as unknown as SequencerEngine} />);
 });
 
 afterEach(cleanup);

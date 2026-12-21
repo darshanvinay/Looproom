@@ -1,0 +1,120 @@
+# Arrangement (milestone 4)
+
+A multitrack timeline for placing drum patterns and melodies as clips and
+playing them as a song.
+
+## Data model
+
+```
+Project
+├─ patterns          library: { id, name, source: 'drums' | 'melody', content }
+├─ openPatternIds    which pattern each editor has open
+├─ sequencer         drum editor state (pattern, BPM, instrument volumes)
+├─ pianoRoll         melody editor state (clip, selection, volume)
+└─ arrangement
+   ├─ tracks         { id, name, source, muted, soloed, volume }
+   ├─ clips          { id, trackId, patternId, start, length }
+   ├─ loop           { enabled, start, end }
+   └─ cursor, snap, barWidth, selectedIds
+```
+
+- **All positions are whole steps** (sixteenths), the unit the scheduler
+  counts. Nothing on the timeline is stored in seconds, so a tempo change
+  can't move a clip off the grid.
+- **A clip refers to its pattern by id** and holds no notes. Editing a pattern
+  changes every clip that uses it. To vary one, duplicate the pattern.
+- **Length is independent of the pattern.** A longer clip repeats the pattern,
+  a shorter one cuts it off. Changing a melody's length in the piano roll
+  doesn't resize clips already placed.
+- **Clips on one track never overlap.** The reducer refuses such a move; new
+  and duplicated clips go to the next free space.
+
+`projectReducer` wraps the existing sequencer and piano roll reducers and is
+the only place that writes their edits back to the library.
+
+## Playback
+
+There is still one audio clock, one `LookaheadScheduler` and one ticker. The
+engine has two playback modes, and `handleStep` branches on them:
+
+- `'pattern'` (Patterns view): the open beat and melody loop, as before.
+- `'song'` (Arrangement view): each scheduler step is mapped to a timeline
+  position, and `songEventsAtStep` finds the hits and notes that start there.
+
+```
+scheduler step (counts up forever) ──advancePosition──► timeline position
+                                       │ start offset, loop wrap, dropped steps
+                                       ▼
+                   songEventsAtStep(song, position) ──► instruments / synth
+```
+
+- **Loop:** when the position crosses the loop's end it wraps to the start. The
+  scheduler never restarts, so the wrap is as exact as any other step. Playback
+  already past the loop's end carries on, as in most DAWs. Pressing Play with
+  the playhead outside the loop starts at the loop's start.
+- **End:** the first step at or past the last clip's end is remembered as the
+  end time. Once it's audible, the scheduler stops, listeners are told, and
+  the last sounds ring out. `stop()` still silences everything at once.
+- **Notes** are cut at the end of their clip and of the loop. Playback that
+  starts in the middle of a note doesn't sound that note.
+- **Tempo:** steps after the lookahead window use the new tempo. Notes already
+  held are re-timed (`Synth.retime`) so they still end on their step.
+- **Playhead:** the engine records timeline positions in `PlayheadTracker`;
+  the view reads `playheadPosition` each frame and keeps no time of its own.
+
+`buildSong` resolves pattern ids to pattern objects, by reference, before the
+song goes to the engine.
+
+## Mixing
+
+```
+instrument channels ─► drums bus ──┐
+synth channel ───────► melody bus ─┼─► master
+```
+
+Mute, solo and track volume set the bus gain, separate from the volumes in the
+sequencer and piano roll. They apply only in song mode, so a track muted in
+the arrangement can still be heard while editing its pattern. Mute wins over
+solo.
+
+## Engine API added
+
+| Call                      | Purpose                                              |
+| ------------------------- | ---------------------------------------------------- |
+| `setPlaybackMode(mode)`   | `'pattern'` or `'song'`. Stops playback on a change. |
+| `setSong(song)`           | Replace tracks and clips; applies from the next step.|
+| `setLoop(range \| null)`  | Loop range in steps.                                 |
+| `start(fromStep?)`        | Start at a timeline position (song mode).            |
+| `onPlaybackEnd(listener)` | The song reached its end by itself.                  |
+
+## Files
+
+```
+src/engine/song.ts            Song types, step lookup, loop and solo rules (pure)
+src/engine/trackBus.ts        Per-track gain stage
+src/project/
+  projectState.ts             Project reducer and pattern library
+  buildSong.ts                Arrangement -> engine song
+  useProjectSync.ts           Pushes the project to the engine
+  Workspace.tsx               Owns the project; Patterns / Arrangement views
+  PatternPicker.tsx           Open, New and Duplicate for patterns
+src/arrangement/
+  arrangementState.ts         Tracks, clips, loop reducer (pure)
+  geometry.ts                 Layout, snapping and zoom math (pure)
+  useArrangementEngine.ts     Playhead drawing, view following
+  Arrangement.tsx             Transport, tools, keyboard, timeline layout
+  TimelineRuler.tsx           Loop lane and bar numbers
+  TrackHeader.tsx, TrackLane.tsx, ClipView.tsx
+```
+
+## Adding an instrument
+
+A track names a sound source, and each source has one bus. A new kind of track
+needs a `TrackSource` value, a bus and playback branch in the engine, a
+`LibraryPattern` variant with its editor, and an entry in `DEFAULT_TRACKS`.
+Two tracks sharing one source aren't supported yet.
+
+## Not built yet
+
+Undo, saving, renaming or deleting patterns, dragging a clip's left edge, and
+adding or reordering tracks.

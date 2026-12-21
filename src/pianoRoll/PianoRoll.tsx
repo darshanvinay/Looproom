@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, type Dispatch, type PointerEvent } from 'react';
 import { isBlackKey, noteName, type Note } from '../engine';
 import {
   CELL_WIDTH,
@@ -23,11 +23,11 @@ import {
   HIGHEST_PITCH,
   LOWEST_PITCH,
   STEPS_PER_BAR,
-  createInitialPianoRoll,
   newNoteId,
-  pianoRollReducer,
+  type PianoRollAction,
+  type PianoRollState,
 } from './pianoRollState';
-import { useMelodySync, usePlayheadLine, type PianoRollEngine } from './usePianoRollEngine';
+import { usePlayheadLine, type PianoRollEngine } from './usePianoRollEngine';
 
 /** What the pointer is doing between pointerdown and pointerup. */
 type Drag =
@@ -64,10 +64,15 @@ const capture = (e: PointerEvent<HTMLElement>) => {
 
 const noteColor = (velocity: number) => `rgba(167, 139, 250, ${0.35 + 0.65 * (velocity / 127)})`;
 
-export function PianoRoll({ engine }: { engine: PianoRollEngine }) {
-  const [state, dispatch] = useReducer(pianoRollReducer, undefined, () => createInitialPianoRoll());
+interface PianoRollProps {
+  engine: PianoRollEngine;
+  /** Owned by the project, which also keeps the engine in sync with it (useProjectSync). */
+  state: PianoRollState;
+  dispatch: Dispatch<PianoRollAction>;
+}
+
+export function PianoRoll({ engine, state, dispatch }: PianoRollProps) {
   const { clip, selectedIds } = state;
-  useMelodySync(engine, state);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -102,7 +107,7 @@ export function PianoRoll({ engine }: { engine: PianoRollEngine }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [dispatch]);
 
   const endDrag = () => {
     const d = drag.current;

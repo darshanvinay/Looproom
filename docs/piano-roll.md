@@ -84,6 +84,8 @@ src/pianoRoll/
 
 ## Decisions
 
+- **State lives in the project reducer** since milestone 4 (see
+  [arrangement.md](arrangement.md)); `pianoRollReducer` itself is unchanged.
 - **The piano roll is a sibling of the sequencer, not inside it.** Transport
   (Play/Stop/BPM/Space) stays in the sequencer; both talk to the same engine.
   The piano roll reads the playhead straight from the engine every frame, so
@@ -98,5 +100,5 @@ src/pianoRoll/
 
 ## Not built yet
 
-Arrangement, multiple melody tracks, box/marquee selection, copy/paste, snap settings,
+Multiple melody tracks, box/marquee selection, copy/paste, snap settings,
 synth presets, persistence.

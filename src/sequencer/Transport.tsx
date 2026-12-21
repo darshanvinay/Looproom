@@ -1,16 +1,30 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { MAX_BPM, MIN_BPM } from '../engine';
 
 interface TransportProps {
   playing: boolean;
+  /** False when there's nothing to play. */
+  canPlay?: boolean;
   bpm: number;
   onPlay: () => void;
   onStop: () => void;
   onBpmChange: (bpm: number) => void;
-  onClear: () => void;
+  /** Shows the Clear button when given. */
+  onClear?: () => void;
+  /** Extra controls, after BPM. */
+  children?: ReactNode;
 }
 
-export function Transport({ playing, bpm, onPlay, onStop, onBpmChange, onClear }: TransportProps) {
+export function Transport({
+  playing,
+  canPlay = true,
+  bpm,
+  onPlay,
+  onStop,
+  onBpmChange,
+  onClear,
+  children,
+}: TransportProps) {
   // What's typed in the BPM box. Kept separately so a half-typed value like
   // "9" (on the way to "95") doesn't get clamped to the minimum mid-edit.
   const [bpmDraft, setBpmDraft] = useState<string | null>(null);
@@ -27,7 +41,7 @@ export function Transport({ playing, bpm, onPlay, onStop, onBpmChange, onClear }
       <button
         type="button"
         onClick={onPlay}
-        disabled={playing}
+        disabled={playing || !canPlay}
         className="rounded-md bg-emerald-600 px-5 py-2 font-bold hover:bg-emerald-500 disabled:opacity-40 disabled:hover:bg-emerald-600"
       >
         ▶ Play
@@ -63,13 +77,17 @@ export function Transport({ playing, bpm, onPlay, onStop, onBpmChange, onClear }
         />
       </label>
 
-      <button
-        type="button"
-        onClick={onClear}
-        className="ml-auto rounded-md px-3 py-2 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
-      >
-        Clear
-      </button>
+      {children}
+
+      {onClear && (
+        <button
+          type="button"
+          onClick={onClear}
+          className="ml-auto rounded-md px-3 py-2 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+        >
+          Clear
+        </button>
+      )}
     </div>
   );
 }

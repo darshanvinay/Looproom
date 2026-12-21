@@ -1,9 +1,9 @@
-import { useEffect, useReducer } from 'react';
-import { INSTRUMENTS, STEP_COUNT } from './instruments';
-import { createInitialState, sequencerReducer } from './sequencerState';
+import type { Dispatch } from 'react';
+import { INSTRUMENTS } from './instruments';
+import type { SequencerAction, SequencerState } from './sequencerState';
 import { TrackRow } from './TrackRow';
 import { Transport } from './Transport';
-import { useEngineSync, usePlayhead, useTransport, type SequencerEngine } from './useSequencerEngine';
+import { usePlayhead, useSpaceBar, useTransport, type SequencerEngine } from './useSequencerEngine';
 
 const ACCENTS: Record<string, string> = {
   kick: 'bg-orange-500 hover:bg-orange-400',
@@ -12,26 +12,18 @@ const ACCENTS: Record<string, string> = {
   bass: 'bg-fuchsia-500 hover:bg-fuchsia-400',
 };
 
-const createState = () => createInitialState(INSTRUMENTS.map((i) => i.id), STEP_COUNT);
+interface SequencerProps {
+  engine: SequencerEngine;
+  /** Owned by the project, which also keeps the engine in sync with it (useProjectSync). */
+  state: SequencerState;
+  dispatch: Dispatch<SequencerAction>;
+}
 
-export function Sequencer({ engine }: { engine: SequencerEngine }) {
-  const [state, dispatch] = useReducer(sequencerReducer, undefined, createState);
-  useEngineSync(engine, state);
+export function Sequencer({ engine, state, dispatch }: SequencerProps) {
   const { playing, play, stop, toggle } = useTransport(engine);
   const playheadStep = usePlayhead(engine, playing);
 
-  // Space toggles playback, unless the user is typing in a field.
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || e.repeat) return;
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, button')) return;
-      e.preventDefault();
-      toggle();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [toggle]);
+  useSpaceBar(toggle);
 
   return (
     <section className="flex flex-col gap-6">

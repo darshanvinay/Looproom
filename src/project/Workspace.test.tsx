@@ -1,0 +1,241 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LoopRange, PlaybackMode, Song } from '../engine';
+import { CELL_WIDTH, topOfPitch } from '../pianoRoll/geometry';
+import { Workspace, type WorkspaceEngine } from './Workspace';
+
+/** The user's path through the app, with a stand-in engine that records what it is told. */
+function createFakeEngine() {
+  let onEnd = () => {};
+  const engine = {
+    isPlaying: false,
+    playheadStep: null as number | null,
+    playheadPosition: null as number | null,
+    song: null as Song | null,
+    loop: null as LoopRange | null,
+    mode: 'pattern' as PlaybackMode,
+    bpm: 0,
+    start: vi.fn(async (_fromStep?: number) => void (engine.isPlaying = true)),
+    stop: vi.fn(() => void (engine.isPlaying = false)),
+    setPlaybackMode: vi.fn((mode: PlaybackMode) => {
+      if (mode !== engine.mode) engine.stop();
+      engine.mode = mode;
+    }),
+    setSong: vi.fn((song: Song) => void (engine.song = song)),
+    setLoop: vi.fn((loop: LoopRange | null) => void (engine.loop = loop)),
+    setBpm: vi.fn((bpm: number) => void (engine.bpm = bpm)),
+    onPlaybackEnd: (listener: () => void) => {
+      onEnd = listener;
+      return () => {};
+    },
+    finish: () => {
+      engine.isPlaying = false;
+      onEnd();
+    },
+    setPattern: vi.fn(),
+    setInstrumentVolume: vi.fn(),
+    previewInstrument: vi.fn(async () => {}),
+    setMelody: vi.fn(),
+    setMelodyVolume: vi.fn(),
+    previewNote: vi.fn(async () => {}),
+  };
+  return engine;
+}
+
+let engine: ReturnType<typeof createFakeEngine>;
+beforeEach(() => {
+  engine = createFakeEngine();
+  render(<Workspace engine={engine as unknown as WorkspaceEngine} />);
+});
+afterEach(cleanup);
+
+const BAR = 96; // default zoom; jsdom rects are all at (0, 0)
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const click = (name: string | RegExp) => fireEvent.click(button(name));
+const lane = (track: string) => screen.getByTestId(`lane-${track}`);
+const clipEls = () => [...document.querySelectorAll<HTMLElement>('[data-clip-id]')];
+const placed = (track = 0) => engine.song!.tracks[track]!.clips.map((c) => [c.start, c.length]);
+const press = (el: HTMLElement, x: number, init = {}) => fireEvent.pointerDown(el, { button: 0, clientX: x, ...init });
+
+function drag(el: HTMLElement, from: number, to: number) {
+  press(el, from);
+  fireEvent.pointerMove(el, { clientX: to });
+  fireEvent.pointerUp(el);
+}
+const nextFrames = () =>
+  act(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+describe('Workspace', () => {
+  it('goes from a beat and a melody to a looping arrangement', async () => {
+    click('Kick step 1');
+    const grid = screen.getByTestId('note-grid');
+    fireEvent.pointerDown(grid, { button: 0, clientX: CELL_WIDTH * 4 + 2, clientY: topOfPitch(60) + 2 });
+    fireEvent.pointerUp(grid);
+
+    click('Arrangement');
+    expect(engine.mode).toBe('song');
+    click('Add Drums clip');
+    click('Add Melody clip');
+    expect(placed(0)).toEqual([[0, 16]]);
+    expect(placed(1)).toEqual([[0, 32]]);
+    const [drums, melody] = engine.song!.tracks;
+    expect(drums!.source === 'drums' && drums!.clips[0]!.content.tracks.kick![0]).toBe(true);
+    expect(melody!.source === 'melody' && melody!.clips[0]!.content.notes[0]).toMatchObject({ pitch: 60, start: 4 });
+
+    drag(lane('drums'), 10, 10 + 2 * BAR);
+    click('Duplicate');
+    expect(placed(0)).toEqual([[32, 16], [48, 16]]);
+
+    await act(async () => click(/play/i));
+    expect(engine.start).toHaveBeenLastCalledWith(0);
+    expect(button(/play/i)).toHaveProperty('disabled', true);
+    click(/stop/i);
+    expect(engine.isPlaying).toBe(false);
+
+    drag(screen.getByTestId('loop-lane'), 5 * BAR + 5, 7 * BAR - 5);
+    expect(engine.loop).toEqual({ start: 80, end: 112 });
+    await act(async () => click(/play/i));
+    expect(engine.start).toHaveBeenLastCalledWith(80); // the cursor is outside the loop
+  });
+
+  describe('arrangement', () => {
+    beforeEach(() => click('Arrangement'));
+
+    it('has nothing to play until there is a clip', () => {
+      expect(button(/play/i)).toHaveProperty('disabled', true);
+      fireEvent.keyDown(document.body, { code: 'Space' });
+      expect(engine.start).not.toHaveBeenCalled();
+    });
+
+    it('places a clip on the bar that was double-clicked', () => {
+      fireEvent.doubleClick(lane('drums'), { clientX: 3.7 * BAR });
+      expect(placed()).toEqual([[48, 16]]);
+    });
+
+    it('snaps moves to the chosen grid; a click alone moves nothing', () => {
+      click('Add Drums clip');
+      drag(lane('drums'), 10, 12);
+      expect(placed()).toEqual([[0, 16]]);
+      fireEvent.change(screen.getByRole('combobox', { name: 'Snap' }), { target: { value: '4' } });
+      drag(lane('drums'), 10, 10 + BAR * 0.3);
+      expect(placed()).toEqual([[4, 16]]);
+    });
+
+    it('resizes from the right edge', () => {
+      click('Add Drums clip');
+      drag(lane('drums'), BAR - 3, 3 * BAR - 3);
+      expect(placed()).toEqual([[0, 48]]);
+      drag(lane('drums'), 3 * BAR - 3, 5); // never below one grid unit
+      expect(placed()).toEqual([[0, 16]]);
+    });
+
+    it('selects, multi-selects and moves clips together', () => {
+      click('Add Drums clip');
+      click('Add Melody clip');
+      press(lane('drums'), 10);
+      fireEvent.pointerUp(lane('drums'));
+      press(lane('melody'), 10, { shiftKey: true });
+      expect(clipEls().map((el) => el.getAttribute('aria-pressed'))).toEqual(['true', 'true']);
+      drag(lane('melody'), 10, 10 + BAR);
+      expect([placed(0), placed(1)]).toEqual([[[16, 16]], [[16, 32]]]);
+      press(lane('drums'), 10 * BAR); // empty space deselects
+      expect(document.querySelector('[data-clip-id][aria-pressed="true"]')).toBeNull();
+    });
+
+    it('duplicates, nudges and deletes from the keyboard', () => {
+      click('Add Drums clip');
+      fireEvent.keyDown(document.body, { key: 'd', metaKey: true });
+      expect(placed()).toEqual([[0, 16], [16, 16]]);
+      fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+      expect(placed()).toEqual([[0, 16], [32, 16]]);
+      fireEvent.keyDown(document.body, { key: 'Delete' });
+      expect(placed()).toEqual([[0, 16]]);
+    });
+
+    it('mutes, solos and sets the volume of a track', () => {
+      click('Mute Drums');
+      click('Solo Melody');
+      fireEvent.change(screen.getByRole('slider', { name: 'Melody track volume' }), { target: { value: '0.4' } });
+      expect(engine.song!.tracks).toMatchObject([{ muted: true, soloed: false }, { soloed: true, volume: 0.4 }]);
+    });
+
+    it('sets the tempo', () => {
+      fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '90' } });
+      expect(engine.bpm).toBe(90);
+    });
+
+    it('adjusts and toggles the loop range', () => {
+      const loopLane = screen.getByTestId('loop-lane');
+      click('Loop');
+      expect(engine.loop).toEqual({ start: 0, end: 64 });
+      drag(loopLane, 4 * BAR, 6 * BAR); // right edge
+      expect(engine.loop).toEqual({ start: 0, end: 96 });
+      drag(loopLane, 2 * BAR, 3 * BAR); // body
+      expect(engine.loop).toEqual({ start: 16, end: 112 });
+      press(loopLane, 3 * BAR);
+      fireEvent.pointerUp(loopLane);
+      expect(engine.loop).toBeNull();
+      click('Add Drums clip');
+      click('Loop selection');
+      expect(engine.loop).toEqual({ start: 0, end: 16 });
+    });
+
+    it('plays from where the ruler was clicked, and jumps there while playing', async () => {
+      click('Add Drums clip');
+      click('Duplicate');
+      const ruler = screen.getByTestId('bar-ruler');
+      press(ruler, BAR);
+      expect(screen.getByTestId('arrangement-playhead').isConnected).toBe(true);
+      await act(async () => void fireEvent.keyDown(document.body, { code: 'Space' }));
+      expect(engine.start).toHaveBeenLastCalledWith(16);
+      await act(async () => press(ruler, 0));
+      expect(engine.stop).toHaveBeenCalled();
+      expect(engine.start).toHaveBeenLastCalledWith(0);
+    });
+
+    it('follows the engine for the playhead and the end of the song', async () => {
+      click('Add Drums clip');
+      await act(async () => click(/play/i));
+      engine.playheadPosition = 6.5;
+      await nextFrames();
+      expect(screen.getByTestId('arrangement-playhead').style.transform).toBe(`translateX(${(6.5 * BAR) / 16}px)`);
+      expect(screen.getByRole('status').textContent).toBe('1.2.3');
+      engine.playheadPosition = null;
+      act(() => engine.finish());
+      expect(button(/play/i)).toHaveProperty('disabled', false);
+      await nextFrames();
+      expect(screen.getByTestId('arrangement-playhead').style.transform).toBe('translateX(0px)');
+    });
+
+    it('zooms the timeline', () => {
+      click('Add Drums clip');
+      const before = parseFloat(clipEls()[0]!.style.width);
+      click('Zoom in');
+      expect(parseFloat(clipEls()[0]!.style.width)).toBeGreaterThan(before);
+    });
+
+    it('opens a clip in its editor, and edits reach the clip', () => {
+      click('Add Drums clip');
+      fireEvent.doubleClick(lane('drums'), { clientX: 10 });
+      expect(engine.mode).toBe('pattern');
+      click('Snare step 3');
+      const track = engine.song!.tracks[0]!;
+      expect(track.source === 'drums' && track.clips[0]!.content.tracks.snare![2]).toBe(true);
+    });
+  });
+
+  it('places the pattern chosen in the track header', () => {
+    within(screen.getByRole('group', { name: 'Drum pattern' })).getByRole('button', { name: 'New' }).click();
+    click('Arrangement');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Drums pattern to add' }), { target: { value: 'beat-1' } });
+    click('Add Drums clip');
+    expect(clipEls()[0]!.textContent).toBe('Beat 1');
+  });
+
+  it('switching views stops playback', async () => {
+    await act(async () => click(/play/i));
+    click('Arrangement');
+    expect(engine.isPlaying).toBe(false);
+  });
+});
