@@ -142,7 +142,7 @@ the same `VoiceSet` as samples. No per-click oscillator/envelope graph.
 - **Zustand and IndexedDB.** There's no app state or persistence to manage
   until the real UI exists. `Pattern` is plain serializable data so it can be
   stored and synced later without changes.
-- **Piano roll, arrangement, mixer, collaboration.** The extension points are:
+- **Arrangement, mixer, collaboration.** (The piano roll arrived in milestone 3, see [piano-roll.md](piano-roll.md).) The extension points are:
   instruments' channel gain → master (a mixer inserts between them); the
   scheduler emits `(step, time)` and the engine decides what plays (a piano
   roll or arrangement becomes another source of events for a step window);

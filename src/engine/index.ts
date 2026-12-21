@@ -10,3 +10,12 @@ export {
 } from './pattern';
 export { SampleLoadError } from './sampleLibrary';
 export { MIN_BPM, MAX_BPM } from './timing';
+export {
+  MAX_VELOCITY,
+  createEmptyClip,
+  notesAtStep,
+  type MelodyClip,
+  type Note,
+  type NoteEvent,
+} from './melody';
+export { MAX_PITCH, MIN_PITCH, isBlackKey, midiToFrequency, noteName } from './pitch';

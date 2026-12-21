@@ -26,4 +26,14 @@ describe('PlayheadTracker', () => {
     tracker.clear();
     expect(tracker.stepAt(2)).toBeNull();
   });
+
+  it('reports the fraction of the current step that has elapsed', () => {
+    const tracker = new PlayheadTracker();
+    tracker.record(4, 1);
+    tracker.record(5, 1.5);
+    expect(tracker.positionAt(0.5, 0.5)).toBeNull();
+    expect(tracker.positionAt(1.25, 0.5)).toBeCloseTo(4.5, 12);
+    expect(tracker.positionAt(1.5, 0.5)).toBe(5);
+    expect(tracker.positionAt(9, 0.5)).toBeLessThan(6); // never runs into a step not yet scheduled
+  });
 });

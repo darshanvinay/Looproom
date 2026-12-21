@@ -23,6 +23,17 @@ export class PlayheadTracker {
     return first && first.time <= time ? first.step : null;
   }
 
+  /**
+   * Like stepAt, plus the fraction of the step that has elapsed (0..1), for
+   * a playhead that glides instead of jumping cell to cell.
+   */
+  positionAt(time: number, stepDuration: number): number | null {
+    const step = this.stepAt(time);
+    if (step === null) return null;
+    const elapsed = (time - this.queue[0]!.time) / stepDuration;
+    return step + Math.min(Math.max(elapsed, 0), 0.999);
+  }
+
   clear(): void {
     this.queue = [];
   }

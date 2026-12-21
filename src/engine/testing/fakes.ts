@@ -5,13 +5,30 @@
  */
 import type { Ticker } from '../ticker';
 
+export type ParamEvent =
+  | { type: 'set'; value: number; time: number }
+  | { type: 'ramp'; value: number; time: number }
+  | { type: 'target'; value: number; time: number }
+  | { type: 'cancel'; time: number };
+
 export class FakeParam {
   value = 1;
   targets: { value: number; startTime: number }[] = [];
-  cancelScheduledValues(): void {}
+  /** Every automation call, in order. */
+  events: ParamEvent[] = [];
+  cancelScheduledValues(time: number): void {
+    this.events.push({ type: 'cancel', time });
+  }
   setTargetAtTime(value: number, startTime: number): void {
     this.targets.push({ value, startTime });
+    this.events.push({ type: 'target', value, time: startTime });
     this.value = value; // good enough for tests: jump straight to the target
+  }
+  setValueAtTime(value: number, time: number): void {
+    this.events.push({ type: 'set', value, time });
+  }
+  linearRampToValueAtTime(value: number, time: number): void {
+    this.events.push({ type: 'ramp', value, time });
   }
 }
 
@@ -54,6 +71,33 @@ export class FakeBufferSource extends FakeNode {
   }
 }
 
+export class FakeOscillator extends FakeNode {
+  type = 'sine';
+  readonly frequency = new FakeParam();
+  onended: (() => void) | null = null;
+  startTime: number | null = null;
+  /** Last stop time requested (stop() may be called more than once). */
+  stopTime: number | null = null;
+
+  start(when = 0): void {
+    if (this.startTime !== null) throw new Error('InvalidStateError: start() called twice');
+    this.startTime = when;
+  }
+  stop(when = 0): void {
+    this.stopTime = when;
+  }
+  /** Simulate the oscillator reaching its stop time. */
+  finish(): void {
+    this.onended?.();
+  }
+}
+
+export class FakeBiquad extends FakeNode {
+  type = 'lowpass';
+  readonly frequency = new FakeParam();
+  readonly Q = new FakeParam();
+}
+
 export class FakeAudioContext {
   currentTime = 0;
   sampleRate = 48000;
@@ -62,11 +106,23 @@ export class FakeAudioContext {
   readonly destination = new FakeNode();
   readonly sources: FakeBufferSource[] = [];
   readonly gains: FakeGain[] = [];
+  readonly oscillators: FakeOscillator[] = [];
+  readonly filters: FakeBiquad[] = [];
 
   createGain(): FakeGain {
     const gain = new FakeGain();
     this.gains.push(gain);
     return gain;
+  }
+  createOscillator(): FakeOscillator {
+    const osc = new FakeOscillator();
+    this.oscillators.push(osc);
+    return osc;
+  }
+  createBiquadFilter(): FakeBiquad {
+    const filter = new FakeBiquad();
+    this.filters.push(filter);
+    return filter;
   }
   createBufferSource(): FakeBufferSource {
     const source = new FakeBufferSource();
