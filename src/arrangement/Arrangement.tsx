@@ -159,7 +159,7 @@ export function Arrangement({
   ];
 
   return (
-    <section className="relative flex min-h-0 flex-1 flex-col" aria-label="Playlist">
+    <section className="relative flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Playlist">
       {(soundDragged || soundStatus) && (
         <p
           role={soundStatus?.failed ? 'alert' : 'status'}
