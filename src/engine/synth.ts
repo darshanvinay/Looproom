@@ -47,6 +47,8 @@ interface SynthVoice {
   osc: OscillatorNode;
   filter: BiquadFilterNode;
   amp: GainNode;
+  /** Audio time the note is released. */
+  noteOff: number;
 }
 
 export class Synth {
@@ -114,7 +116,7 @@ export class Synth {
     filter.connect(amp);
     amp.connect(this.channel);
 
-    const voice: SynthVoice = { osc, filter, amp };
+    const voice: SynthVoice = { osc, filter, amp, noteOff };
     this.voices.add(voice);
     osc.onended = () => this.release(voice);
     osc.start(when);
@@ -122,10 +124,29 @@ export class Synth {
     osc.stop(noteOff + release * 5 / 3);
   }
 
+  /**
+   * Keep held notes ending on the grid when the tempo changes: from audio time
+   * `pivot` on, whatever remains of each note is stretched by `ratio` (new
+   * step length / old step length).
+   */
+  retime(pivot: number, ratio: number): void {
+    if (ratio === 1) return;
+    for (const voice of this.voices) {
+      if (voice.noteOff <= pivot) continue;
+      const noteOff = pivot + (voice.noteOff - pivot) * ratio;
+      // The release is the only automation at or after the old note-off.
+      voice.amp.gain.cancelScheduledValues(voice.noteOff);
+      voice.amp.gain.setTargetAtTime(0, noteOff, ENVELOPE.release / 3);
+      voice.osc.stop(noteOff + ENVELOPE.release * 5 / 3);
+      voice.noteOff = noteOff;
+    }
+  }
+
   /** Fade out and stop every voice, including ones scheduled in the future. */
   stopAll(): void {
     const now = this.context.currentTime;
     for (const voice of this.voices) {
+      voice.noteOff = now; // already released: retime() must leave it alone
       const gain = voice.amp.gain;
       gain.cancelScheduledValues(now);
       gain.setTargetAtTime(0, now, STOP_FADE_SECONDS / 3);

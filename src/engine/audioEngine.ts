@@ -6,22 +6,34 @@ import { PlayheadTracker } from './playhead';
 import { instrumentsAtStep, type InstrumentId, type Pattern } from './pattern';
 import { SampleLibrary } from './sampleLibrary';
 import { LookaheadScheduler } from './scheduler';
+import {
+  advancePosition,
+  effectiveGain,
+  songEventsAtStep,
+  songLength,
+  type LoopRange,
+  type Song,
+  type TrackSource,
+} from './song';
 import { Synth } from './synth';
 import { createDefaultTicker, type Ticker } from './ticker';
 import { clampBpm, secondsPerStep } from './timing';
+import { TrackBus } from './trackBus';
 
 /**
  * The engine's public face. It wires the modules together and is the only
  * thing UI code should talk to:
  *
- *   Instrument voices ─┐
- *   Synth voices ──────┼─> master GainNode -> context.destination
- *   Metronome clicks ──┘
+ *   Instrument voices ─> drums bus ──┐
+ *   Synth voices ──────> melody bus ─┼─> master GainNode -> context.destination
+ *   Metronome clicks ────────────────┘
  *
  *   Ticker ──tick──> LookaheadScheduler ──onStep(step, time)──> AudioEngine
- *                                          ├─ pattern says which instruments hit
+ *                      'pattern' mode:     ├─ pattern says which instruments hit
  *                                          ├─ melody clip says which notes start
- *                                          └─ metronome decides whether to click
+ *                      'song' mode:        ├─ step -> timeline position (loop, end)
+ *                                          ├─ song says which clips' events start
+ *                      both:               └─ metronome decides whether to click
  *
  * It holds no React state and imports nothing from React. UI code reads from
  * it and calls its methods; a store (Zustand) can wrap it later.
@@ -42,6 +54,12 @@ export interface AudioEngineOptions {
  */
 export const START_DELAY_SECONDS = 0.05;
 
+/**
+ * What Play plays: the current drum pattern and melody looping together, or
+ * the song arrangement from start to end.
+ */
+export type PlaybackMode = 'pattern' | 'song';
+
 export class AudioEngine {
   readonly stepsPerBeat: number;
   readonly samples: SampleLibrary;
@@ -50,6 +68,7 @@ export class AudioEngine {
   private readonly context: AudioContext;
   private readonly master: GainNode;
   private readonly metronome: Metronome;
+  private readonly buses: Readonly<Record<TrackSource, TrackBus>>;
   private readonly synth: Synth;
   private readonly scheduler: LookaheadScheduler;
   private readonly ticker: Ticker;
@@ -59,6 +78,17 @@ export class AudioEngine {
   private pattern: Pattern = { length: 16, tracks: {} };
   private melody: MelodyClip = createEmptyClip(16);
   private currentBpm: number;
+
+  private mode: PlaybackMode = 'pattern';
+  private song: Song = { tracks: [] };
+  private songEnd = 0;
+  private loop: LoopRange | null = null;
+  /** The last scheduler step handled in song mode and where it fell on the timeline. */
+  private songCursor = { step: 0, position: 0 };
+  /** Audio time the song ends, once that moment has been scheduled. */
+  private endTime: number | null = null;
+  private readonly endListeners = new Set<() => void>();
+
   /** Incremented by stop(); lets an in-flight start() notice it was cancelled. */
   private transportGeneration = 0;
   private disposed = false;
@@ -76,7 +106,11 @@ export class AudioEngine {
 
     this.samples = new SampleLibrary(this.context);
     this.metronome = new Metronome(this.context, this.master);
-    this.synth = new Synth(this.context, this.master);
+    this.buses = {
+      drums: new TrackBus(this.context, this.master),
+      melody: new TrackBus(this.context, this.master),
+    };
+    this.synth = new Synth(this.context, this.buses.melody.input);
 
     this.ticker = (options.createTicker ?? createDefaultTicker)();
     this.scheduler = new LookaheadScheduler({
@@ -85,6 +119,7 @@ export class AudioEngine {
       bpm: this.currentBpm,
       stepsPerBeat: this.stepsPerBeat,
       onStep: (step, time) => this.handleStep(step, time),
+      onTick: () => this.finishIfEnded(),
     });
   }
 
@@ -119,7 +154,7 @@ export class AudioEngine {
     this.assertNotDisposed();
     let instrument = this.instruments.get(id);
     if (!instrument) {
-      instrument = new Instrument(id, this.context, this.master);
+      instrument = new Instrument(id, this.context, this.buses.drums.input);
       this.instruments.set(id, instrument);
     }
     const buffer = await this.samples.load(sampleUrl);
@@ -185,14 +220,57 @@ export class AudioEngine {
     this.synth.play(pitch, velocity, this.context.currentTime, durationSeconds);
   }
 
+  // ── Song (arrangement) ──────────────────────────────────────────────
+
+  get playbackMode(): PlaybackMode {
+    return this.mode;
+  }
+
+  /** Switch what Play plays. Stops playback if the mode actually changes. */
+  setPlaybackMode(mode: PlaybackMode): void {
+    if (mode === this.mode) return;
+    this.stop();
+    this.mode = mode;
+    this.applyMix();
+  }
+
+  /**
+   * Replace the song. Clip changes take effect from the next scheduled step;
+   * mute, solo and volume right away.
+   */
+  setSong(song: Song): void {
+    this.song = song;
+    this.songEnd = songLength(song);
+    this.applyMix();
+  }
+
+  /** Repeat a range of the song, or pass null to play through. */
+  setLoop(loop: LoopRange | null): void {
+    if (loop && !(Number.isInteger(loop.start) && Number.isInteger(loop.end) && loop.start >= 0 && loop.end > loop.start)) {
+      throw new RangeError(`Loop must be whole steps with 0 <= start < end, got ${loop.start}..${loop.end}`);
+    }
+    this.loop = loop;
+  }
+
+  /** Called when the song reaches its end and playback stops by itself. */
+  onPlaybackEnd(listener: () => void): () => void {
+    this.endListeners.add(listener);
+    return () => this.endListeners.delete(listener);
+  }
+
+  // ── Tempo and metronome ─────────────────────────────────────────────
+
   get bpm(): number {
     return this.currentBpm;
   }
 
   /** Set tempo; out-of-range values are clamped to [MIN_BPM, MAX_BPM]. */
   setBpm(bpm: number): void {
+    const oldBpm = this.currentBpm;
     this.currentBpm = clampBpm(bpm);
-    this.scheduler.setBpm(this.currentBpm);
+    const pivot = this.scheduler.setBpm(this.currentBpm);
+    // Notes already held must still end on the beat at the new tempo.
+    if (pivot !== null) this.synth.retime(pivot, oldBpm / this.currentBpm);
   }
 
   get metronomeEnabled(): boolean {
@@ -224,7 +302,8 @@ export class AudioEngine {
   /**
    * Smooth playhead: the audible absolute step plus how far through it we are
    * (e.g. 17.5 = halfway through step 17), or null when stopped / not yet
-   * sounding. Not wrapped: each view wraps it to its own loop length, so a
+   * sounding. In song mode this is the position on the timeline, loop
+   * included. In pattern mode it's not wrapped: each view wraps it to its own loop length, so a
    * 1-bar drum pattern and a 2-bar melody share one clock.
    */
   get playheadPosition(): number | null {
@@ -233,16 +312,19 @@ export class AudioEngine {
   }
 
   /**
-   * Start playback from step 0. Call from a user gesture handler so the
-   * AudioContext can be resumed under autoplay rules.
+   * Start playback. In song mode `fromStep` is the timeline position to start
+   * at; pattern mode always starts at step 0. Call from a user gesture handler
+   * so the AudioContext can be resumed under autoplay rules.
    */
-  async start(): Promise<void> {
+  async start(fromStep = 0): Promise<void> {
     this.assertNotDisposed();
     if (this.isPlaying) return;
     const generation = this.transportGeneration;
     await this.contextManager.resume();
     // stop() (or dispose()) was called while we were waiting for resume().
     if (generation !== this.transportGeneration || this.disposed) return;
+    this.songCursor = { step: 0, position: Math.max(0, Math.floor(fromStep)) };
+    this.endTime = null;
     this.scheduler.start(this.context.currentTime + START_DELAY_SECONDS);
   }
 
@@ -266,6 +348,8 @@ export class AudioEngine {
     this.instruments.clear();
     this.metronome.dispose();
     this.synth.dispose();
+    for (const bus of Object.values(this.buses)) bus.dispose();
+    this.endListeners.clear();
     this.master.disconnect();
     this.samples.clear();
     await this.contextManager.close();
@@ -274,6 +358,54 @@ export class AudioEngine {
   // ── Internals ───────────────────────────────────────────────────────
 
   private handleStep(step: number, time: number): void {
+    if (this.mode === 'song') this.handleSongStep(step, time);
+    else this.handlePatternStep(step, time);
+  }
+
+  /**
+   * The scheduler counts steps upward forever; the song has its own position
+   * that can start anywhere and jump back at the loop's end. Advancing it by
+   * the number of steps elapsed (not always 1: a stalled tab drops steps)
+   * keeps it locked to the scheduler's clock.
+   */
+  private handleSongStep(step: number, time: number): void {
+    if (this.endTime !== null) return;
+    const position = advancePosition(this.songCursor.position, step - this.songCursor.step, this.loop);
+    this.songCursor = { step, position };
+    const looping = this.loop !== null && position < this.loop.end;
+    if (!looping && position >= this.songEnd) {
+      this.endTime = time;
+      return;
+    }
+    this.playhead.record(position, time);
+    const { hits, notes } = songEventsAtStep(this.song, position, looping ? this.loop!.end : Infinity);
+    for (const id of hits) this.instruments.get(id)?.trigger(time);
+    const stepSeconds = secondsPerStep(this.currentBpm, this.stepsPerBeat);
+    for (const { note, offset, duration } of notes) {
+      this.synth.play(note.pitch, note.velocity, time + offset * stepSeconds, duration * stepSeconds);
+    }
+    this.metronome.onStep(position, time, this.stepsPerBeat);
+  }
+
+  /** Stop the transport once the song's end is audible, letting the last sounds ring out. */
+  private finishIfEnded(): void {
+    if (this.endTime === null || this.context.currentTime < this.endTime) return;
+    this.endTime = null;
+    this.scheduler.stop();
+    this.playhead.clear();
+    for (const listener of this.endListeners) listener();
+  }
+
+  /** Track mute/solo/volume belong to the arrangement; pattern mode bypasses them. */
+  private applyMix(): void {
+    const { tracks } = this.song;
+    for (const source of Object.keys(this.buses) as TrackSource[]) {
+      const track = this.mode === 'song' ? tracks.find((t) => t.source === source) : undefined;
+      this.buses[source].setGain(track ? effectiveGain(track, tracks) : 1);
+    }
+  }
+
+  private handlePatternStep(step: number, time: number): void {
     this.playhead.record(step, time);
     for (const id of instrumentsAtStep(this.pattern, step)) {
       this.instruments.get(id)?.trigger(time);

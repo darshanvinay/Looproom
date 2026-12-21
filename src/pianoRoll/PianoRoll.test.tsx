@@ -3,8 +3,10 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MelodyClip } from '../engine';
 import { CELL_WIDTH, ROW_HEIGHT, VELOCITY_LANE_HEIGHT, topOfPitch } from './geometry';
+import { useReducer } from 'react';
 import { PianoRoll } from './PianoRoll';
-import type { PianoRollEngine } from './usePianoRollEngine';
+import { createInitialPianoRoll, pianoRollReducer } from './pianoRollState';
+import { useMelodySync, type PianoRollEngine } from './usePianoRollEngine';
 
 function createFakeEngine() {
   const engine = {
@@ -22,11 +24,18 @@ function createFakeEngine() {
   return engine;
 }
 
+/** Owns the state and engine sync, as the project does in the app. */
+function Harness({ engine }: { engine: PianoRollEngine }) {
+  const [state, dispatch] = useReducer(pianoRollReducer, undefined, () => createInitialPianoRoll());
+  useMelodySync(engine, state);
+  return <PianoRoll engine={engine} state={state} dispatch={dispatch} />;
+}
+
 let engine: ReturnType<typeof createFakeEngine>;
 
 beforeEach(() => {
   engine = createFakeEngine();
-  render(<PianoRoll engine={engine as unknown as PianoRollEngine} />);
+  render(<Harness engine={engine as unknown as PianoRollEngine} />);
 });
 afterEach(cleanup);
 

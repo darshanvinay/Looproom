@@ -30,6 +30,8 @@ export interface SchedulerOptions {
   ticker: Ticker;
   /** Called once per step, in order, with the step's exact start time. */
   onStep: (step: number, time: number) => void;
+  /** Called at the end of every tick while running, after its steps are handed out. */
+  onTick?: () => void;
   bpm: number;
   stepsPerBeat: number;
   /** How far ahead of `now` to schedule, in seconds. */
@@ -42,6 +44,7 @@ export class LookaheadScheduler {
   private readonly now: () => number;
   private readonly ticker: Ticker;
   private readonly onStep: (step: number, time: number) => void;
+  private readonly onTick: (() => void) | undefined;
   private readonly lookaheadSeconds: number;
   private readonly stepsPerBeat: number;
 
@@ -61,6 +64,7 @@ export class LookaheadScheduler {
     this.now = options.now;
     this.ticker = options.ticker;
     this.onStep = options.onStep;
+    this.onTick = options.onTick;
     this.stepsPerBeat = options.stepsPerBeat;
     this.lookaheadSeconds = options.lookaheadSeconds ?? DEFAULT_LOOKAHEAD_SECONDS;
     this.stepDuration = secondsPerStep(options.bpm, options.stepsPerBeat);
@@ -92,13 +96,16 @@ export class LookaheadScheduler {
   /**
    * Change tempo. Takes effect from the next unscheduled step; steps already
    * inside the lookahead window keep their old times (at most ~100 ms worth).
+   *
+   * Returns the audio time the new tempo applies from, or null when stopped.
    */
-  setBpm(bpm: number): void {
+  setBpm(bpm: number): number | null {
     if (this.running) {
       this.anchorTime = this.timeOfStep(this.nextStep);
       this.anchorStep = this.nextStep;
     }
     this.stepDuration = secondsPerStep(bpm, this.stepsPerBeat);
+    return this.running ? this.anchorTime : null;
   }
 
   /** Exposed for the ticker and for tests; safe to call at any time. */
@@ -121,6 +128,7 @@ export class LookaheadScheduler {
       this.onStep(this.nextStep, this.timeOfStep(this.nextStep));
       this.nextStep++;
     }
+    this.onTick?.();
   }
 
   private timeOfStep(step: number): number {

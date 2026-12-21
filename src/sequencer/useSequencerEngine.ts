@@ -32,8 +32,8 @@ export function useEngineSync(engine: SequencerEngine, state: SequencerState): v
 export function useTransport(engine: SequencerEngine) {
   const [playing, setPlaying] = useState(engine.isPlaying);
 
-  const play = useCallback(async () => {
-    await engine.start();
+  const play = useCallback(async (fromStep?: number) => {
+    await engine.start(fromStep);
     // A Stop pressed while start() was resuming audio wins.
     setPlaying(engine.isPlaying);
   }, [engine]);
@@ -45,7 +45,25 @@ export function useTransport(engine: SequencerEngine) {
 
   const toggle = useCallback(() => (engine.isPlaying ? stop() : void play()), [engine, play, stop]);
 
-  return { playing, play, stop, toggle };
+  /** Re-read the engine, for when playback stopped by itself. */
+  const refresh = useCallback(() => setPlaying(engine.isPlaying), [engine]);
+
+  return { playing, play, stop, toggle, refresh };
+}
+
+/** Space toggles playback, unless the user is typing in a field or on a button. */
+export function useSpaceBar(toggle: () => void): void {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, button')) return;
+      e.preventDefault();
+      toggle();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [toggle]);
 }
 
 /**

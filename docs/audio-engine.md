@@ -142,10 +142,9 @@ the same `VoiceSet` as samples. No per-click oscillator/envelope graph.
 - **Zustand and IndexedDB.** There's no app state or persistence to manage
   until the real UI exists. `Pattern` is plain serializable data so it can be
   stored and synced later without changes.
-- **Arrangement, mixer, collaboration.** (The piano roll arrived in milestone 3, see [piano-roll.md](piano-roll.md).) The extension points are:
-  instruments' channel gain → master (a mixer inserts between them); the
-  scheduler emits `(step, time)` and the engine decides what plays (a piano
-  roll or arrangement becomes another source of events for a step window);
+- **Mixer, collaboration.** (The piano roll arrived in milestone 3, see [piano-roll.md](piano-roll.md), and the arrangement in milestone 4, see [arrangement.md](arrangement.md).) The extension points are:
+  instruments' channel gain → track bus → master (a mixer inserts between them); the
+  scheduler emits `(step, time)` and the engine decides what plays;
   `Pattern` is data (collaboration syncs data, not audio nodes).
 - **Swing, pitch, velocity, sample start offsets.** Easy to add later at
   `Instrument.trigger(time, gain)`.

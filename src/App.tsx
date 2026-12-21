@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AudioEngine } from './engine';
 import { INSTRUMENTS, STEPS_PER_BEAT } from './sequencer/instruments';
-import { PianoRoll } from './pianoRoll/PianoRoll';
-import { Sequencer } from './sequencer/Sequencer';
+import { Workspace } from './project/Workspace';
 import { DEFAULT_BPM } from './sequencer/sequencerState';
 
 export function App() {
@@ -22,18 +21,13 @@ export function App() {
   }, []);
 
   return (
-    <main className="mx-auto flex max-w-5xl flex-col gap-6 p-8 text-sm">
+    <main className="flex min-h-screen flex-col gap-6 p-8 text-sm">
       <header className="flex items-baseline justify-between">
         <h1 className="text-2xl font-bold tracking-tight">Looproom</h1>
-        <p className="text-neutral-500">Program a beat, draw a melody · Space to play/stop</p>
+        <p className="text-neutral-500">Program a beat, draw a melody, arrange a song · Space to play/stop</p>
       </header>
       {loadError && <p className="rounded-md bg-red-950 px-3 py-2 text-red-300">{loadError}</p>}
-      {engine && (
-        <>
-          <Sequencer engine={engine} />
-          <PianoRoll engine={engine} />
-        </>
-      )}
+      {engine && <Workspace engine={engine} />}
     </main>
   );
 }

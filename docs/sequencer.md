@@ -23,7 +23,7 @@ All timing stays in the engine. Components never compute step times.
 
 ```
 src/
-  App.tsx                         Creates/loads/disposes the engine, renders the sequencer.
+  App.tsx                         Creates/loads/disposes the engine, renders the workspace.
   sequencer/
     instruments.ts                The four rows: id, label, sample URL. Step count.
     sequencerState.ts             Pure reducer: pattern, BPM, volumes. No React, no audio.
@@ -37,10 +37,9 @@ src/
 
 ## Decisions
 
-- **State is a `useReducer`, not Zustand.** One component owns it and passes
-  props one level down; there's no cross-tree sharing yet that would justify
-  a store. `SequencerState` is plain data, so moving it into Zustand later is
-  a mechanical change.
+- **State is a `useReducer`, not Zustand.** Since milestone 4 the project
+  reducer owns it (see [arrangement.md](arrangement.md)) and passes `state` and
+  `dispatch` down; `sequencerReducer` itself is unchanged.
 - **Engine sync is one-way, through effects.** The reducer produces new
   state; `useEngineSync` pushes the pattern, BPM and volumes to the engine
   when they change. The UI never reads audio state back except `isPlaying`
