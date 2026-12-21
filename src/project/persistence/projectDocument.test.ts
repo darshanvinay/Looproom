@@ -1,3 +1,4 @@
+import { NOTE_SNAP_OPTIONS } from '../../pianoRoll/pianoRollState';
 import { describe, expect, it } from 'vitest';
 import { SYNTH_PRESETS } from '../../engine';
 import { createInstrument, withSound } from '../../sounds/sound';
@@ -44,7 +45,7 @@ function load(text: string): ProjectState {
 /** What a reload doesn't bring back: selections and the length of the next drawn note. */
 const withoutTransient = (p: ProjectState): ProjectState => ({
   ...p,
-  pianoRoll: { ...p.pianoRoll, selectedIds: [], defaultDuration: 2 },
+  pianoRoll: { ...p.pianoRoll, selectedIds: [], defaultDuration: 2, cursor: 0, snap: 1 },
   arrangement: { ...p.arrangement, selectedIds: [] },
 });
 
@@ -72,7 +73,7 @@ describe('round trip', () => {
 
   it('accepts whatever the editors can produce', () => {
     // Validation stricter than the reducers would lose real songs. Seeded, so a failure repeats.
-    let seed = 1;
+    let seed = 3;
     const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
     const between = (min: number, max: number) => min + random() * (max - min);
     const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
@@ -108,7 +109,19 @@ describe('round trip', () => {
         () => arrangement({ type: 'moveClips', origins: someClips, delta: between(-200, 200), rows: Math.floor(between(-3, 4)) }),
         () => arrangement({ type: 'addTrack', id: `t${i}` }),
         () => arrangement({ type: 'removeTrack', id: pick(state.arrangement.tracks).id }),
-        () => arrangement({ type: 'resizeClip', id: pick(clips)?.id ?? '', length: between(-10, 9000) }),
+        () => arrangement({ type: 'resizeClips', origins: someClips, edge: pick(['start', 'end'] as const), delta: between(-300, 300) }),
+        () => arrangement({ type: 'slipClips', origins: clips.filter((c) => state.patterns.some((p) => p.id === c.patternId && p.source === 'audio')), delta: between(-90, 90) }),
+        () => arrangement({ type: 'slipClips', origins: someClips, delta: Math.round(between(-90, 90)) }),
+        () => arrangement({ type: 'sliceClips', cuts: clips.map((c) => ({ id: c.id, newId: `${c.id}s${i}` })), at: between(0, 300) }),
+        () => arrangement({ type: 'setClipsMuted', ids: someClips.map((c) => c.id), muted: random() < 0.6 }),
+        () => arrangement({ type: 'drawClip', clip: { id: `d${i}`, trackId: track, patternId: state.openPatternIds[track], start: between(-9, 900), length: between(-9, 200) } }),
+        () => arrangement({ type: 'paintClips', clips: [0, 16, 32].map((start) => ({ id: `b${i}-${start}`, trackId: track, patternId: state.openPatternIds[track], start, length: 16 })) }),
+        () => pianoRoll({ type: 'setSnap', snap: pick(NOTE_SNAP_OPTIONS).steps }),
+        () => pianoRoll({ type: 'quantize', ids: someNotes.map((n) => n.id), grid: pick(NOTE_SNAP_OPTIONS).steps }),
+        () => pianoRoll({ type: 'setMuted', ids: someNotes.map((n) => n.id), muted: random() < 0.6 }),
+        () => pianoRoll({ type: 'sliceNotes', cuts: someNotes.map((n) => ({ id: n.id, newId: `${n.id}s${i}` })), at: between(0, clip.length) }),
+        () => pianoRoll({ type: 'paintNotes', notes: [0, 1, 2].map((k) => ({ id: `q${i}-${k}`, pitch: 60, start: k * (4 / 3), duration: 4 / 3, velocity: 90 })) }),
+        () => pianoRoll({ type: 'shiftVelocities', origins: someNotes, delta: between(-90, 90) }),
         () => arrangement({ type: 'duplicateClips', ids: someClips.map((c) => c.id), newIds: someClips.map((c) => `${c.id}-${i}`) }),
         () => arrangement({ type: 'deleteClips', ids: someClips.map((c) => c.id) }),
         () => arrangement({ type: 'setTrackMix', trackId: track, mix: { muted: random() < 0.5, volume: between(-1, 2) } }),
@@ -149,6 +162,15 @@ describe('instruments', () => {
     ]);
     expect(loaded.pianoRoll.instrument).toBe(instruments[1]);
   });
+});
+
+it('opens a version 2 project, and leaves out offsets and mutes that are not used', () => {
+  const v2 = edited((d) => (d.version = 2));
+  expect(load(v2)).toEqual(withoutTransient(song));
+  expect(serializeProject(song)).not.toMatch(/offset|"muted":(true|false),?"?patternId/);
+  const loose = edited((d) => Object.assign(d.arrangement.clips[0], { offset: 0, muted: false }));
+  expect(load(loose)).toEqual(withoutTransient(song));
+  expect(deserializeProject(edited((d) => (d.arrangement.clips[0].offset = 0.5))).ok).toBe(false); // only recordings
 });
 
 describe('contentOf', () => {

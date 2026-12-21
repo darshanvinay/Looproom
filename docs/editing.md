@@ -1,10 +1,35 @@
-# Undo, commands, shortcuts and clipboard
+# Tools, undo, shortcuts and clipboard
 
 ```
 drags, dials ───┐
 shortcuts ──┐   │
 menus ──────┴─► commands ─► history ─► projectReducer ─► project ─► engine, autosave
 ```
+
+## Tools
+
+The playlist starts on Select, the piano roll on Pencil. `ui/tools.tsx` lists the
+tools with their names, icons and letters (the ones FL Studio uses).
+
+| Tool | Playlist | Piano roll |
+| --- | --- | --- |
+| Select (E) | Move, resize at either edge, drag a box, click to open | Move, resize, drag a box |
+| Pencil (P) | Draw the current pattern; also moves and resizes | The same with notes |
+| Paint (B) | Repeat the current pattern along the way | Repeat notes of the last length |
+| Slice (C) | Cut at the grid; drag up or down to cut several | The same |
+| Delete (D), Mute (T) | Everything the pointer touches | The same |
+| Slip (S) | Move the music inside a clip | |
+
+- **Escape** cancels a drag, else goes back to Select, else deselects.
+- **Pencil and Paint use the current pattern**, or on melody tracks the recording
+  picked last, until a melody is opened.
+- **Pencil shortens** a clip that has no room. **Paint skips** places that are taken.
+- **A fast pointer misses nothing**: `pointsBetween` fills in the way it went.
+- **Quantize (Q)** moves note starts to the grid, for the selected notes or for all.
+- Dragging notes moves them by whole grid cells, so notes off the grid stay off it.
+
+The playlist's tools are in `useTimelineTools`, the piano roll's in `PianoRoll`.
+What each edit does to the data is in the reducers.
 
 ## Undo
 
@@ -22,6 +47,8 @@ of edit needs no undo code: only a name in `editLabels.ts`.
   come less than a second apart.
 - **Escape or Undo during a drag** restores what was there before it, and the rest
   of that drag is ignored.
+- **Tools that act on release**, such as Slice, are cancelled by Escape too: the
+  history ignores every edit until the pointer is up.
 - **An undo that changes a melody or beat that isn't open** opens it.
 - 200 steps are kept. Another project starts with none.
 
@@ -58,6 +85,9 @@ open project, so it can carry clips from one project to another.
 ## Files
 
 ```
+src/ui/
+  tools.tsx             The tools and their buttons
+  dragPoints.ts         Where the pointer went between two events (pure)
 src/history/
   history.ts            Undo and redo (pure)
   editLabels.ts         Names of steps, and which quick edits join

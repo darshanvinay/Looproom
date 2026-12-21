@@ -427,6 +427,125 @@ describe('Workspace', () => {
     });
   });
 
+  describe('playlist tools', () => {
+    const pick = (name: string) => fireEvent.click(screen.getByRole('group', { name: 'Playlist tool' }).querySelector(`[aria-label="${name} tool"]`)!);
+    /** Press on a track, move by way of the points, and release. `down` counts tracks. */
+    const swipe = (track: string, ...points: [x: number, down?: number][]) => {
+      const el = lane(track);
+      const at = ([x, down = 0]: [number, number?]) => ({ clientX: x, clientY: down * TRACK_HEIGHT + 5 });
+      fireEvent.pointerDown(el, { button: 0, ...at(points[0]!) });
+      for (const p of points.slice(1)) fireEvent.pointerMove(el, at(p));
+      fireEvent.pointerUp(el, at(points.at(-1)!));
+    };
+    const undo = () => fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    const selected = () => clipEls().filter((el) => el.getAttribute('aria-pressed') === 'true').length;
+
+    it('Pencil draws the current pattern, or as long as it is dragged', () => {
+      pick('Pencil');
+      swipe('drums', [2 * BAR + 5]);
+      swipe('drums', [4 * BAR + 5], [6 * BAR + 5]);
+      expect(placed()).toEqual([[32, 16], [64, 48]]);
+      expect(screen.queryByTestId('note-grid')).toBeNull();
+      swipe('drums', [2 * BAR + 40]); // pressing on a clip doesn't draw, or open it
+      expect(placed()).toHaveLength(2);
+      undo();
+      expect(placed()).toEqual([[32, 16]]);
+    });
+
+    it('Paint fills the tracks it passes over in one step', () => {
+      pick('Paint');
+      swipe('drums', [5], [3 * BAR + 5]);
+      expect(placed()).toEqual([[0, 16], [16, 16], [32, 16], [48, 16]]);
+      undo();
+      expect(placed()).toEqual([]);
+      swipe('drums', [5], [5, 1]);
+      expect([placed(0), placed(1)]).toEqual([[[0, 16]], [[0, 32]]]);
+    });
+
+    it('drag selects clips on several tracks, and Delete removes them', () => {
+      click('Add Beat 1 to the playlist');
+      click('Add Melody 1 to the playlist');
+      swipe('drums', [5 * BAR], [1.5 * BAR, 1]);
+      expect(selected()).toBe(1); // the beat ends before the box begins
+      swipe('drums', [5 * BAR], [BAR / 2, 1]);
+      expect(selected()).toBe(2);
+      fireEvent.keyDown(document.body, { key: 'Delete' });
+      expect(clipEls()).toHaveLength(0);
+    });
+
+    it('Slice cuts at the grid, on every track between press and release', () => {
+      click('Add Beat 1 to the playlist');
+      click('Add Melody 1 to the playlist');
+      fireEvent.change(screen.getByLabelText('Snap'), { target: { value: '4' } });
+      pick('Slice');
+      swipe('drums', [BAR / 2 + 3], [BAR / 2 + 3, 1]);
+      expect([placed(0), placed(1)]).toEqual([[[0, 8], [8, 8]], [[0, 8], [8, 24]]]);
+      expect(engine.song!.tracks[0]!.clips[1]).toMatchObject({ offset: 8 });
+      expect(screen.queryByTestId('slice-line')).toBeNull();
+      undo();
+      expect([placed(0), placed(1)]).toEqual([[[0, 16]], [[0, 32]]]);
+    });
+
+    it('Escape cancels a slice before it is made, then goes back to Select', () => {
+      click('Add Beat 1 to the playlist');
+      fireEvent.change(screen.getByLabelText('Snap'), { target: { value: '4' } });
+      pick('Slice');
+      const escape = () => fireEvent.keyDown(document.body, { key: 'Escape' });
+      fireEvent.pointerDown(lane('drums'), { button: 0, clientX: BAR / 2 });
+      escape();
+      expect(screen.queryByTestId('slice-line')).toBeNull();
+      fireEvent.pointerUp(lane('drums'), { clientX: BAR / 2 });
+      expect(placed()).toEqual([[0, 16]]);
+      const isOn = (name: string) => screen.getByRole('button', { name: `${name} tool` }).getAttribute('aria-pressed');
+      expect(isOn('Slice')).toBe('true');
+      escape();
+      expect(isOn('Select')).toBe('true');
+    });
+
+    it('Mute and Delete act on every clip they touch', () => {
+      pick('Paint');
+      swipe('drums', [5], [2 * BAR + 5]);
+      pick('Mute');
+      swipe('drums', [5], [BAR + 5]);
+      expect(placed()).toEqual([[32, 16]]); // muted clips aren't played
+      expect(clipEls()[0]!.getAttribute('aria-label')).toMatch(/muted$/);
+      swipe('drums', [5]);
+      expect(placed()).toEqual([[0, 16], [32, 16]]);
+      pick('Delete');
+      swipe('drums', [5], [2 * BAR + 5]);
+      expect(clipEls()).toHaveLength(0);
+      undo();
+      expect(clipEls()).toHaveLength(3);
+    });
+
+    it('Slip moves the music and not the clip', () => {
+      click('Add Beat 1 to the playlist');
+      pick('Slip');
+      swipe('drums', [10], [10 + BAR / 4]);
+      expect(placed()).toEqual([[0, 16]]);
+      expect(engine.song!.tracks[0]!.clips[0]).toMatchObject({ offset: -4 });
+    });
+
+    it('resizes from the left edge', () => {
+      click('Add Melody 1 to the playlist');
+      drag(lane('melody'), 2, BAR + 2);
+      expect(placed(1)).toEqual([[16, 16]]);
+      expect(engine.song!.tracks[1]!.clips[0]).toMatchObject({ offset: 16 });
+    });
+
+    it('switches tools from the keyboard, in the part of the screen in use', () => {
+      fireEvent.keyDown(document.body, { key: 'p' });
+      const pressed = (group: string) => screen.getByRole('group', { name: group }).querySelector('[aria-pressed="true"]')!.getAttribute('aria-label');
+      expect(pressed('Playlist tool')).toBe('Pencil tool');
+      click('Piano roll');
+      fireEvent.keyDown(document.body, { key: 'c' });
+      expect(pressed('Piano roll tool')).toBe('Slice tool');
+      expect(pressed('Playlist tool')).toBe('Pencil tool');
+      fireEvent.keyDown(screen.getByRole('spinbutton'), { key: 'd' });
+      expect(pressed('Piano roll tool')).toBe('Slice tool');
+    });
+  });
+
   describe('undo and shortcuts', () => {
     const key = (key: string, init = {}, target: Element = document.body) => fireEvent.keyDown(target, { key, ...init });
     const undo = () => key('z', { ctrlKey: true });
@@ -496,6 +615,7 @@ describe('Workspace', () => {
       click('Piano roll');
       drawNote(0);
       drawNote(8);
+      key('Escape'); // from Pencil to Select
       key('Escape');
       key('Delete');
       expect(noteEls()).toHaveLength(2);

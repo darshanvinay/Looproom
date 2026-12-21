@@ -2,7 +2,7 @@ import type { DragEvent } from 'react';
 import { FOCUS } from '../ui/styles';
 import { HEADER_WIDTH, TRACK_HEIGHT, snapFloor } from './geometry';
 import { patternDragType } from './patternDrag';
-import type { NewTrackDrop } from './TrackLane';
+import type { NewTrackDrop } from './useTimelineTools';
 import { SoundDropMarker } from './SoundDropMarker';
 import { pointerX } from '../ui/pointer';
 

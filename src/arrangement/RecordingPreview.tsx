@@ -12,12 +12,14 @@ interface RecordingPreviewProps {
   recording: Recording;
   /** The clip's length in steps. */
   length: number;
+  /** Where in the recording the clip begins, in steps. */
+  offset: number;
   bpm: number;
   loadPeaks: LoadPeaks;
 }
 
 /** The recording's waveform, in scale with the timeline and cut off where the clip ends. */
-export const RecordingPreview = memo(function RecordingPreview({ recording, length, bpm, loadPeaks }: RecordingPreviewProps) {
+export const RecordingPreview = memo(function RecordingPreview({ recording, length, offset, bpm, loadPeaks }: RecordingPreviewProps) {
   const { sample, seconds } = recording;
   const buckets = bucketsFor(seconds);
   const [outline, setOutline] = useState<string | null>(null);
@@ -36,7 +38,7 @@ export const RecordingPreview = memo(function RecordingPreview({ recording, leng
   if (!outline || steps <= 0) return null;
   return (
     <svg
-      viewBox={`0 0 ${(buckets * length) / steps} ${HEIGHT}`}
+      viewBox={`${(buckets * offset) / steps} 0 ${(buckets * length) / steps} ${HEIGHT}`}
       preserveAspectRatio="none"
       className="absolute inset-x-0 top-5 h-[calc(100%-1.5rem)] w-full fill-audio"
       data-testid="waveform"

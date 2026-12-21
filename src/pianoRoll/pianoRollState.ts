@@ -16,6 +16,25 @@ export const LOWEST_PITCH = 36;
 export const HIGHEST_PITCH = 84;
 export const DEFAULT_VELOCITY = 100;
 
+/**
+ * Notes sit on a grid of this many parts of a step. It has a place for
+ * thirty-seconds and for triplets, and rounding to it keeps thirds from drifting.
+ */
+const GRID_PARTS = 24;
+export const onGrid = (steps: number) => Math.round(steps * GRID_PARTS) / GRID_PARTS;
+
+/** In steps: a step is a sixteenth. */
+export const NOTE_SNAP_OPTIONS = [
+  { label: '1/4', steps: 4 },
+  { label: '1/8', steps: 2 },
+  { label: '1/8 triplet', steps: 4 / 3 },
+  { label: '1/16', steps: 1 },
+  { label: '1/16 triplet', steps: 2 / 3 },
+  { label: '1/32', steps: 1 / 2 },
+] as const;
+/** The shortest note there can be. */
+export const MIN_DURATION = 1 / 2;
+
 export interface PianoRollState {
   clip: MelodyClip;
   /** Selected notes, in the order they were selected. The last one is the "primary" note. */
@@ -26,6 +45,8 @@ export interface PianoRollState {
   instrument: InstrumentConfig;
   /** Where Paste puts notes, in steps. */
   cursor: number;
+  /** Grid that edits snap to, in steps. */
+  snap: number;
 }
 
 export type PianoRollAction =
@@ -46,6 +67,16 @@ export type PianoRollAction =
   | { type: 'resizeNotes'; origins: readonly Note[]; delta: number }
   | { type: 'setVelocities'; ids: readonly string[]; velocity: number }
   | { type: 'deleteNotes'; ids: readonly string[] }
+  /** Louder or softer by the same amount. */
+  | { type: 'shiftVelocities'; origins: readonly Note[]; delta: number }
+  | { type: 'setMuted'; ids: readonly string[]; muted: boolean }
+  /** Cut notes in two at a position. `newId` is for the second part. */
+  | { type: 'sliceNotes'; cuts: readonly { id: string; newId: string }[]; at: number }
+  /** Adds those that don't cover a note already there. */
+  | { type: 'paintNotes'; notes: readonly Note[] }
+  /** Move the notes' starts to the nearest grid line. */
+  | { type: 'quantize'; ids: readonly string[]; grid: number }
+  | { type: 'setSnap'; snap: number }
   | { type: 'clear' }
   | { type: 'setBars'; bars: number }
   /** Another sound or changed settings, for the same instrument: its id doesn't change. */
@@ -65,6 +96,7 @@ export function createInitialPianoRoll(bars = 2): PianoRollState {
     defaultDuration: 2,
     instrument: createInstrument('instrument-1'),
     cursor: 0,
+    snap: 1,
   };
 }
 
@@ -78,10 +110,10 @@ export function clampVelocity(velocity: number): number {
   return clamp(Math.round(velocity), 1, MAX_VELOCITY);
 }
 
-/** Force a note to fit the clip: start on the grid, at least one step long, no overhang. */
-export function fitNote(note: Note, length: number): Note {
-  const duration = clamp(Math.round(note.duration), 1, length);
-  const start = clamp(Math.round(note.start), 0, length - duration);
+/** Force a note to fit the clip: start on the grid, at least `shortest` long, no overhang. */
+export function fitNote(note: Note, length: number, shortest = 1): Note {
+  const duration = clamp(onGrid(note.duration), shortest, length);
+  const start = onGrid(clamp(onGrid(note.start), 0, length - duration));
   return {
     ...note,
     pitch: clampPitch(note.pitch),
@@ -147,17 +179,19 @@ function deleteNotes(state: PianoRollState, ids: readonly string[]): PianoRollSt
 
 export function pianoRollReducer(state: PianoRollState, action: PianoRollAction): PianoRollState {
   const { length } = state.clip;
+  /** A finer grid allows shorter notes. */
+  const shortest = Math.max(MIN_DURATION, Math.min(1, onGrid(state.snap)));
   switch (action.type) {
     case 'addNote': {
       if (state.clip.notes.some((n) => n.id === action.note.id)) return state;
-      const note = fitNote(action.note, length);
+      const note = fitNote(action.note, length, shortest);
       return { ...state, clip: { ...state.clip, notes: [...state.clip.notes, note] }, selectedIds: [note.id] };
     }
     case 'moveNote':
-      return updateNote(state, action.id, (note) => fitNote({ ...note, pitch: action.pitch, start: action.start }, length));
+      return updateNote(state, action.id, (note) => fitNote({ ...note, pitch: action.pitch, start: action.start }, length, shortest));
     case 'resizeNote': {
       const next = updateNote(state, action.id, (note) => {
-        const duration = clamp(Math.round(action.duration), 1, length - note.start);
+        const duration = onGrid(clamp(onGrid(action.duration), shortest, length - note.start));
         return { ...note, duration };
       });
       const note = next.clip.notes.find((n) => n.id === action.id);
@@ -203,15 +237,16 @@ export function pianoRollReducer(state: PianoRollState, action: PianoRollAction)
       const maxEnd = Math.max(...origins.map((o) => o.start + o.duration));
       const minPitch = Math.min(...origins.map((o) => o.pitch));
       const maxPitch = Math.max(...origins.map((o) => o.pitch));
-      const dStep = clamp(Math.round(action.deltaStep), -minStart, length - maxEnd);
+      const dStep = onGrid(clamp(onGrid(action.deltaStep), -minStart, length - maxEnd));
       const dPitch = clamp(Math.round(action.deltaPitch), LOWEST_PITCH - minPitch, HIGHEST_PITCH - maxPitch);
-      return updateNotes(state, origins, (o, note) => ({ ...note, start: o.start + dStep, pitch: o.pitch + dPitch }));
+      return updateNotes(state, origins, (o, note) => ({ ...note, start: onGrid(o.start + dStep), pitch: o.pitch + dPitch }));
     }
     case 'resizeNotes': {
-      const delta = Math.round(action.delta);
+      const delta = onGrid(action.delta);
       const next = updateNotes(state, action.origins, (o, note) => ({
         ...note,
-        duration: clamp(o.duration + delta, 1, length - note.start),
+        // A note that is shorter already may stay so.
+        duration: onGrid(clamp(o.duration + delta, Math.min(shortest, o.duration), length - note.start)),
       }));
       const lead = next.clip.notes.find((n) => n.id === action.origins[0]?.id);
       return lead && lead.duration !== next.defaultDuration ? { ...next, defaultDuration: lead.duration } : next;
@@ -222,6 +257,54 @@ export function pianoRollReducer(state: PianoRollState, action: PianoRollAction)
       const origins = state.clip.notes.filter((n) => action.ids.includes(n.id));
       return updateNotes(state, origins, (_, note) => ({ ...note, velocity }));
     }
+    case 'shiftVelocities':
+      if (!Number.isFinite(action.delta)) return state;
+      return updateNotes(state, action.origins, (o, note) => ({ ...note, velocity: clampVelocity(o.velocity + action.delta) }));
+    case 'setMuted': {
+      const { ids, muted } = action;
+      if (!state.clip.notes.some((n) => ids.includes(n.id) && (n.muted ?? false) !== muted)) return state;
+      const notes = state.clip.notes.map((n) => {
+        if (!ids.includes(n.id)) return n;
+        const { muted: _, ...audible } = n;
+        return muted ? { ...audible, muted } : audible;
+      });
+      return { ...state, clip: { ...state.clip, notes } };
+    }
+    case 'sliceNotes': {
+      const at = onGrid(action.at);
+      const cuts = new Map(action.cuts.map((c) => [c.id, c.newId]));
+      let sliced = false;
+      const notes = state.clip.notes.flatMap((n) => {
+        const newId = cuts.get(n.id);
+        const first = onGrid(at - n.start);
+        const second = onGrid(n.duration - first);
+        if (!newId || first < MIN_DURATION || second < MIN_DURATION || state.clip.notes.some((o) => o.id === newId)) return [n];
+        sliced = true;
+        return [{ ...n, duration: first }, { ...n, id: newId, start: at, duration: second }];
+      });
+      return sliced ? { ...state, clip: { ...state.clip, notes } } : state;
+    }
+    case 'paintNotes': {
+      const notes = [...state.clip.notes];
+      for (const wanted of action.notes) {
+        const note = { ...wanted, start: onGrid(wanted.start), duration: onGrid(wanted.duration) };
+        const fits = note.start >= 0 && note.duration >= MIN_DURATION && onGrid(note.start + note.duration) <= length;
+        const covers = (n: Note) => n.pitch === note.pitch && onGrid(n.start + n.duration) > note.start && n.start < onGrid(note.start + note.duration);
+        if (fits && !notes.some((n) => n.id === note.id || covers(n))) notes.push(note);
+      }
+      return notes.length === state.clip.notes.length ? state : { ...state, clip: { ...state.clip, notes } };
+    }
+    case 'quantize': {
+      const { ids, grid } = action;
+      if (!(grid > 0)) return state;
+      const lastLine = (Math.ceil(length / grid - 1e-6) - 1) * grid;
+      return updateNotes(state, state.clip.notes.filter((n) => ids.includes(n.id)), (o, note) => {
+        const start = onGrid(Math.min(Math.round(o.start / grid) * grid, lastLine));
+        return { ...note, start, duration: onGrid(Math.min(o.duration, length - start)) };
+      });
+    }
+    case 'setSnap':
+      return NOTE_SNAP_OPTIONS.some((o) => o.steps === action.snap) ? { ...state, snap: action.snap } : state;
     case 'clear':
       return { ...state, clip: { ...state.clip, notes: [] }, selectedIds: [] };
     case 'setBars': {
@@ -230,7 +313,8 @@ export function pianoRollReducer(state: PianoRollState, action: PianoRollAction)
       // Shortening drops notes that start past the new end and trims the rest.
       const notes = state.clip.notes
         .filter((n) => n.start < newLength)
-        .map((n) => ({ ...n, duration: Math.min(n.duration, newLength - n.start) }));
+        .map((n) => ({ ...n, duration: Math.max(MIN_DURATION, onGrid(Math.min(n.duration, newLength - n.start))) }))
+        .filter((n) => n.start + n.duration <= newLength + 1e-9);
       const selectedIds = state.selectedIds.filter((id) => notes.some((n) => n.id === id));
       return { ...state, clip: { length: newLength, notes }, selectedIds, cursor: Math.min(state.cursor, newLength) };
     }

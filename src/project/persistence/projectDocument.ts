@@ -22,7 +22,7 @@ import {
   type ArrangementState,
   type ArrangementTrack,
 } from '../../arrangement/arrangementState';
-import { HIGHEST_PITCH, LOWEST_PITCH, createInitialPianoRoll } from '../../pianoRoll/pianoRollState';
+import { HIGHEST_PITCH, LOWEST_PITCH, MIN_DURATION, createInitialPianoRoll, onGrid } from '../../pianoRoll/pianoRollState';
 import { INSTRUMENTS } from '../../sequencer/instruments';
 import { DEFAULT_VOLUME } from '../../sequencer/sequencerState';
 import { createInstrument } from '../../sounds/sound';
@@ -37,7 +37,7 @@ import { trackSourceOf, type LibraryPattern, type ProjectState } from '../projec
  * derived from it on load. Selections aren't saved.
  */
 export const PROJECT_FORMAT = 'looproom-project';
-export const PROJECT_VERSION = 2;
+export const PROJECT_VERSION = 3;
 
 export interface ProjectDocument {
   format: typeof PROJECT_FORMAT;
@@ -142,6 +142,8 @@ function readDocument(data: unknown): ProjectState {
   if (doc.format !== PROJECT_FORMAT) fail('not a Looproom project');
   // When the format changes: bump PROJECT_VERSION and upgrade older documents here, before reading them.
   if (doc.version === 1) doc = upgradeFromVersion1(doc);
+  // Version 3 added what older projects simply don't have: clip offsets, mutes, and notes between the sixteenths.
+  if (doc.version === 2) doc = { ...doc, version: 3 };
   if (doc.version !== PROJECT_VERSION) fail(`unsupported version ${String(doc.version)}`);
 
   const bpm = whole(doc.bpm, 'bpm', MIN_BPM, MAX_BPM);
@@ -227,6 +229,11 @@ function readPattern(value: unknown, path: string): LibraryPattern {
       };
 }
 
+/** Only there when it's true. */
+function mutedIf(value: unknown, path: string): { muted?: true } {
+  return value !== undefined && bool(value, path) ? { muted: true } : {};
+}
+
 function readDrums(content: Fields, path: string): Pattern {
   const length = whole(content.length, `${path}.length`, 1, MAX_STEPS);
   const saved = object(content.tracks, `${path}.tracks`);
@@ -248,13 +255,14 @@ function readMelody(content: Fields, path: string): MelodyClip {
   const notes = list(content.notes, `${path}.notes`).map((value, i): Note => {
     const at = `${path}.notes[${i}]`;
     const note = object(value, at);
-    const start = whole(note.start, `${at}.start`, 0, length - 1);
+    const start = onGrid(number(note.start, `${at}.start`, 0, length - MIN_DURATION));
     return {
       id: text(note.id, `${at}.id`),
       pitch: whole(note.pitch, `${at}.pitch`, LOWEST_PITCH, HIGHEST_PITCH),
       start,
-      duration: whole(note.duration, `${at}.duration`, 1, length - start),
+      duration: onGrid(number(note.duration, `${at}.duration`, MIN_DURATION, onGrid(length - start))),
       velocity: whole(note.velocity, `${at}.velocity`, 1, MAX_VELOCITY),
+      ...mutedIf(note.muted, `${at}.muted`),
     };
   });
   uniqueIds(notes, `${path}.notes`);
@@ -367,12 +375,16 @@ function readClips(
     const pattern = patterns.find((p) => p.id === clip.patternId) ?? fail(`${path} uses a missing pattern`);
     if (trackSourceOf(pattern) !== track.source) fail(`${path} does not fit its track`);
     const start = whole(clip.start, `${path}.start`, 0, MAX_STEPS - 1);
+    const readOffset = pattern.source === 'audio' ? number : whole;
+    const offset = clip.offset === undefined ? 0 : readOffset(clip.offset, `${path}.offset`, -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
     return {
       id: text(clip.id, `${path}.id`),
       trackId: track.id,
       patternId: pattern.id,
       start,
       length: whole(clip.length, `${path}.length`, 1, MAX_STEPS - start),
+      ...(offset === 0 ? {} : { offset }),
+      ...mutedIf(clip.muted, `${path}.muted`),
     };
   });
   uniqueIds(clips, 'clips');

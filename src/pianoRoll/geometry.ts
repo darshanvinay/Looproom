@@ -46,5 +46,5 @@ export function beatLabel(step: number): string {
 /** Full position for screen readers: bar.beat.sixteenth, 1-based, e.g. step 6 -> "1.2.3". */
 export function positionLabel(step: number): string {
   const beat = Math.floor(step / STEPS_PER_BEAT);
-  return `${Math.floor(beat / 4) + 1}.${(beat % 4) + 1}.${(step % STEPS_PER_BEAT) + 1}`;
+  return `${Math.floor(beat / 4) + 1}.${(beat % 4) + 1}.${Math.floor(step % STEPS_PER_BEAT) + 1}`;
 }

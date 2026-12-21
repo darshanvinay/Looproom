@@ -20,17 +20,29 @@ export function useProjectHistory(initial: ProjectState) {
 
   // Every drag, on a clip, note, slider or knob, is one step, without each of them having to say so.
   useEffect(() => {
+    let held = false;
     const begin = (e: PointerEvent) => {
       // A native drop-down swallows the release, so its press doesn't start anything.
-      if (e.button === 0 && !(e.target as Element | null)?.closest?.('select')) dispatchHistory({ type: 'beginGesture' });
+      if (e.button !== 0 || (e.target as Element | null)?.closest?.('select')) return;
+      held = true;
+      dispatchHistory({ type: 'beginGesture' });
     };
-    const end = () => dispatchHistory({ type: 'endGesture' });
+    const end = () => {
+      if (held) dispatchHistory({ type: 'endGesture' });
+      held = false;
+    };
+    // Some releases are never reported, such as on a scrollbar. Moving with no button down tells. (Only real events say which are.)
+    const endIfReleased = (e: PointerEvent) => {
+      if (e.isTrusted && e.buttons === 0) end();
+    };
     // The start is seen before the element that is pressed, and the end after it, so its last edit is included.
     const ends = ['pointerup', 'pointercancel', 'contextmenu', 'dragend', 'blur'] as const;
     window.addEventListener('pointerdown', begin, true);
+    window.addEventListener('pointermove', endIfReleased, true);
     for (const type of ends) window.addEventListener(type, end);
     return () => {
       window.removeEventListener('pointerdown', begin, true);
+      window.removeEventListener('pointermove', endIfReleased, true);
       for (const type of ends) window.removeEventListener(type, end);
     };
   }, []);
@@ -43,6 +55,9 @@ export function useProjectHistory(initial: ProjectState) {
     cancelGesture,
     /** A drag is under way and has changed something. */
     gestureActive: hasEdits(state),
+    /** The pointer is held down, and Escape hasn't been pressed since. */
+    pointerHeld: state.gesture !== null && !state.gesture.cancelled,
+    gestureCancelled: state.gesture?.cancelled ?? false,
     /** What Undo and Redo would do, or null if there is nothing. */
     undoLabel: state.past.at(-1)?.label ?? null,
     redoLabel: state.future.at(-1)?.label ?? null,

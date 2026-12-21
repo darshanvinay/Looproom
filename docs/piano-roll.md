@@ -53,19 +53,19 @@ src/pianoRoll/
 
 ## Editing
 
-- Click empty grid: add a note with the last-used length. Drag right while
-  holding to draw its length.
-- Drag a note: move in pitch and time (auditions each new pitch).
-- Drag the right edge (8 px): resize. Minimum one step, never past the loop end.
-- Shift-click notes to add them to (or remove them from) the selection.
-  Then drag the right edge of any selected note: every selected note grows
-  or shrinks by the same number of steps. Dragging a selected note's body
-  moves the whole group together. A plain click on one note collapses the
-  selection to it; Escape deselects. Shift-click on empty grid draws nothing.
-- Double-click, right-click, or select + Delete/Backspace: delete (Delete
-  removes every selected note).
-- Velocity lane: click/drag on a note's column; or the Velocity slider, which
-  sets every selected note. Note colour also shows velocity.
+The tools, shared with the playlist, are described in [editing.md](editing.md).
+
+- **Pencil**, the usual tool: click empty grid to add a note with the last-used
+  length, or drag right to draw its length.
+- Drag a note to move it in pitch and time (each new pitch is heard), or its right
+  edge to resize it. Selected notes move and resize together.
+- Shift-click adds a note to the selection or removes it.
+- Double-click or right-click deletes a note.
+- Arrow keys nudge the selected notes; with Shift, up and down move an octave.
+- Velocity lane: drag on a note's column. Other selected notes change by as much.
+  The Velocity slider sets them all to one value. Note colour also shows velocity.
+- **Snap** goes from 1/4 to 1/32, with triplets. Notes are stored on a grid of 24
+  parts per sixteenth, which fits all of those exactly enough not to drift.
 
 ## Decisions
 
@@ -77,12 +77,5 @@ src/pianoRoll/
   it needed no change to sequencer components or tests.
 - **The playhead line bypasses React.** It glides continuously, so it's moved
   with `style.transform` in a rAF loop instead of re-rendering the grid.
-- **Integer steps in the UI, numbers in the engine.** The reducer snaps to the
-  sixteenth grid; the engine and `notesAtStep` already handle fractional
-  starts and durations for a future finer grid.
 - **Note ids are created outside the reducer** (`newNoteId`) so the reducer
   stays pure and the drag that created a note can keep resizing it.
-
-## Not built yet
-
-Box/marquee selection, snap settings.

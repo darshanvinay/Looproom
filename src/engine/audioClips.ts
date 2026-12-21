@@ -1,5 +1,9 @@
 import type { AudioSongClip } from './song';
 
+/** The timeline position where the recording's very beginning is, or would be. */
+const origin = (clip: AudioSongClip) => clip.start - (clip.offset ?? 0);
+const sameTime = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+
 /** Short fade where a recording is cut, long enough to avoid a click. */
 const FADE_SECONDS = 0.005;
 
@@ -63,15 +67,21 @@ export class AudioClipPlayer {
    * step `position`. `jumped` means the song didn't get here by playing on.
    */
   playAt(clips: readonly AudioSongClip[], position: number, when: number, stepSeconds: number, jumped: boolean): void {
-    const continues = (p: Playing) =>
-      !jumped && clips.some((c) => c.id === p.clip.id && c.start === p.clip.start && c.sample === p.clip.sample);
-    for (const p of this.playing) if (!continues(p)) this.end(p, when);
-    this.playing = this.playing.filter(continues);
+    // Not by id: where a recording was sliced, the second clip carries on with what the first one plays.
+    const next = (p: Playing) => (jumped ? undefined : clips.find((c) => c.sample === p.clip.sample && sameTime(origin(c), origin(p.clip))));
+    this.playing = this.playing.filter((p) => {
+      const clip = next(p);
+      if (clip) p.clip = clip;
+      else this.end(p, when);
+      return clip !== undefined;
+    });
     for (const clip of clips) {
       if (this.playing.some((p) => p.clip.id === clip.id)) continue;
       const buffer = this.buffers.get(clip.sample);
-      const offset = (position - clip.start) * stepSeconds;
-      if (buffer && offset < buffer.duration) this.start(clip, buffer, when, offset);
+      const offset = (position - origin(clip)) * stepSeconds;
+      // Its beginning may still be ahead, within this step or after it.
+      if (offset <= -stepSeconds) continue;
+      if (buffer && offset < buffer.duration) this.start(clip, buffer, when + Math.max(0, -offset), Math.max(0, offset));
     }
   }
 

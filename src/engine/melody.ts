@@ -19,6 +19,8 @@ export interface Note {
   duration: number;
   /** MIDI velocity, 1..127. */
   velocity: number;
+  /** Kept, but not played. */
+  muted?: boolean;
 }
 
 export interface MelodyClip {
@@ -51,7 +53,7 @@ export function notesAtStep(clip: MelodyClip, absoluteStep: number): NoteEvent[]
   const position = absoluteStep % clip.length;
   const events: NoteEvent[] = [];
   for (const note of clip.notes) {
-    if (note.start >= position && note.start < position + 1 && note.start < clip.length) {
+    if (!note.muted && note.start >= position && note.start < position + 1 && note.start < clip.length) {
       events.push({ note, offset: note.start - position });
     }
   }

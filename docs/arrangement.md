@@ -13,7 +13,7 @@ Project
 ├─ pianoRoll         melody editor state (clip, selection, volume)
 └─ arrangement
    ├─ tracks         { id, name, source, muted, soloed, volume }  one drum, 1+ melody
-   ├─ clips          { id, trackId, patternId, start, length }
+   ├─ clips          { id, trackId, patternId, start, length, offset?, muted? }
    ├─ loop           { enabled, start, end }
    └─ cursor, snap, barWidth, selectedIds
 ```
@@ -26,12 +26,15 @@ Project
 - **Length is independent of the pattern.** A longer clip repeats the pattern,
   a shorter one cuts it off. Changing a melody's length in the piano roll
   doesn't resize clips already placed.
+- **`offset` is the step of the pattern a clip begins at.** Slicing, slipping and
+  moving a clip's start only change it, never the pattern. It can be negative:
+  patterns repeat both ways, and a recording has silence before its beginning.
 - **Clips on one track never overlap.** The reducer refuses such a move; new
   and duplicated clips go to the next free space. To play two melodies at
   once, put them on different tracks: drag one below the last track to give it
   its own, or use + Add track.
 
-Undo and shortcuts are described in [editing.md](editing.md).
+Tools, undo and shortcuts are described in [editing.md](editing.md).
 
 `projectReducer` wraps the existing sequencer and piano roll reducers and is
 the only place that writes their edits back to the library.
@@ -77,7 +80,8 @@ address and its length in seconds. Its clips go on melody tracks.
 - **It plays from wherever the song is.** On each step `AudioClipPlayer` is told
   which clips cover that step and makes what sounds match, starting partway in
   if needed. That covers starting mid-song, loops, edits during playback and
-  files that finish loading late.
+  files that finish loading late. A recording that was sliced plays straight
+  through the cut.
 - **It keeps its own speed.** Changing the tempo doesn't stretch it. A clip's
   length is in steps, so after a tempo change it may cut the end off or leave a
   gap; drag its right edge to fix that.
@@ -127,6 +131,8 @@ src/arrangement/
   patternDrag.ts              Data type for dragging patterns to a track
   Arrangement.tsx             Tools, timeline layout
   TimelineRuler.tsx           Loop lane and bar numbers
+  useTimelineTools.ts         What the pointer does with each tool
+  ToolOverlayView.tsx         Selection box and slice line
   TrackHeader.tsx, TrackLane.tsx, ClipView.tsx
   NewTrackRow.tsx             Drop space under the last track
 ```
@@ -146,5 +152,4 @@ engine and a `LibraryPattern` variant with its editor.
 
 ## Not built yet
 
-Renaming or deleting patterns, dragging a clip's left edge, a second
-drum track, and renaming or reordering tracks.
+Renaming or deleting patterns, a second drum track, and renaming or reordering tracks.

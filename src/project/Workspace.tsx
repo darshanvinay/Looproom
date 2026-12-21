@@ -15,7 +15,7 @@ import { filesFromDrop } from '../assets/importFiles';
 import { useAssets } from '../assets/useAssets';
 import { assetUrl, type AudioEngine, type PlaybackMode, type TrackSource } from '../engine';
 import { Mixer } from '../mixer/Mixer';
-import { PianoRoll, PianoRollTools } from '../pianoRoll/PianoRoll';
+import { PianoRoll, PianoRollTools, quantizeAction } from '../pianoRoll/PianoRoll';
 import type { PianoRollAction } from '../pianoRoll/pianoRollState';
 import { Sequencer } from '../sequencer/Sequencer';
 import type { SequencerAction } from '../sequencer/sequencerState';
@@ -23,6 +23,7 @@ import { useTransport } from '../sequencer/useSequencerEngine';
 import { createInstrument, droppedSound, isMissingSample, type Sound } from '../sounds/sound';
 import { Menu } from '../ui/Menu';
 import { FLAT } from '../ui/styles';
+import { PIANO_ROLL_TOOLS, PLAYLIST_TOOLS, TOOLS, type ToolId } from '../ui/tools';
 import { Browser } from './Browser';
 import { EditorWindow } from './EditorWindow';
 import { projectsUsing, type OpenedProject } from './persistence/projectLibrary';
@@ -59,7 +60,18 @@ const HINTS: Record<EditorId | 'playlist', string> = {
 const MOUSE_TIPS = [['Shift-click', 'Select several clips or notes']] as const;
 
 const MAC = isMacPlatform();
-const EDIT_MENU = ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', 'duplicateClips', 'duplicateNotes', 'deleteClips', 'deleteNotes', 'loopSelection'];
+/** What the tool in use does, for the bottom of the screen. */
+const TOOL_HINTS: Record<ToolId, string> = {
+  select: 'Drag over empty space to select. Drag to move, or drag an edge to resize.',
+  pencil: 'Click to draw. Drag while drawing to set the length.',
+  paint: 'Drag to repeat along the grid.',
+  slice: 'Click to cut in two. Drag up or down to cut several.',
+  delete: 'Click or drag over what you want to delete.',
+  mute: 'Click to mute or unmute. Drag to do several.',
+  slip: 'Drag a clip to move the music inside it. The clip stays where it is.',
+};
+
+const EDIT_MENU = ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', 'duplicateClips', 'duplicateNotes', 'deleteClips', 'deleteNotes', 'quantize', 'loopSelection'];
 
 const EDITOR_HEIGHTS: Record<EditorId, number> = { pianoRoll: 420, channelRack: 260, mixer: 360 };
 const EDITOR_FOR: Record<TrackSource, 'channelRack' | 'pianoRoll'> = { drums: 'channelRack', melody: 'pianoRoll' };
@@ -117,6 +129,10 @@ export function Workspace({ engine, store, assetLibrary, clipboard, opened, onOp
   const [activePane, setActivePane] = useState<'playlist' | 'editor'>('playlist');
   const [currentSource, setCurrentSource] = useState<TrackSource>('drums');
   const [metronome, setMetronome] = useState(false);
+  const [playlistTool, setPlaylistTool] = useState<ToolId>('select');
+  const [pianoRollTool, setPianoRollTool] = useState<ToolId>('pencil');
+  /** A recording picked last, which Pencil and Paint then use on melody tracks. */
+  const [recordingId, setRecordingId] = useState<string | null>(null);
 
   const { arrangement, patterns, openPatternIds } = project;
   const importedSounds = useMemo(() => assets.assets.map((a) => ({ url: assetUrl(a.id), name: a.name })), [assets.assets]);
@@ -208,7 +224,12 @@ export function Workspace({ engine, store, assetLibrary, clipboard, opened, onOp
   };
   const openPattern = (id: string) => {
     const pattern = patterns.find((p) => p.id === id);
-    if (!pattern || pattern.source === 'audio') return;
+    if (!pattern) return;
+    if (pattern.source === 'audio') {
+      setRecordingId(id);
+      return;
+    }
+    if (pattern.source === 'melody') setRecordingId(null);
     dispatch({ type: 'openPattern', id });
     showEditor(EDITOR_FOR[pattern.source]);
   };
@@ -237,6 +258,7 @@ export function Workspace({ engine, store, assetLibrary, clipboard, opened, onOp
       setActivePane('editor');
     },
   });
+  const recordingExists = patterns.some((p) => p.id === recordingId);
   const soundDragged = useSoundDragActive();
   const loadPeaks = useCallback((sample: string, buckets: number) => engine.samplePeaks(sample, buckets), [engine]);
 
@@ -280,6 +302,38 @@ export function Workspace({ engine, store, assetLibrary, clipboard, opened, onOp
     repeats: true,
     run: () => clipCommands.move(delta, rows),
   });
+  const moveNotes = (id: string, key: string, help: string, deltaStep: number, deltaPitch: number): Command => ({
+    id,
+    label: help,
+    shortcuts: [key],
+    pane: 'pianoRoll',
+    enabled: selectedNotes.length > 0,
+    repeats: true,
+    run: () => {
+      const { notes } = project.pianoRoll.clip;
+      dispatchPianoRoll({ type: 'moveNotes', origins: notes.filter((n) => selectedNotes.includes(n.id)), deltaStep, deltaPitch });
+    },
+  });
+  const toolCommands = (
+    [
+      ['playlist', PLAYLIST_TOOLS, setPlaylistTool],
+      ['pianoRoll', PIANO_ROLL_TOOLS, setPianoRollTool],
+    ] as const
+  ).flatMap(([toolPane, tools, setTool]) =>
+    tools.map((id): Command => ({
+      id: `${toolPane}-${id}`,
+      label: `${TOOLS[id].label} tool`,
+      shortcuts: [TOOLS[id].shortcut],
+      pane: toolPane,
+      run: () => setTool(id),
+    })),
+  );
+  const tool = pane === 'playlist' ? playlistTool : pane === 'pianoRoll' ? pianoRollTool : null;
+  const cancel = () => {
+    if (history.pointerHeld) history.cancelGesture();
+    else if (tool !== null && tool !== 'select') (pane === 'playlist' ? setPlaylistTool : setPianoRollTool)('select');
+    else deselect();
+  };
   /** Everything with a shortcut. The keyboard, the menus and Help all read this list. */
   const commands: Command[] = [
     { id: 'play', label: 'Play or stop', shortcuts: ['space'], run: () => (engine.isPlaying ? stop() : playFrom(cursor)) },
@@ -338,9 +392,28 @@ export function Workspace({ engine, store, assetLibrary, clipboard, opened, onOp
     nudge('nudgeRight', 'arrowright', 'Nudge clips', arrangement.snap, 0),
     nudge('moveUp', 'arrowup', 'Move clips to another track', 0, -1),
     nudge('moveDown', 'arrowdown', 'Move clips to another track', 0, 1),
-    { id: 'cancel', label: 'Cancel a drag, or deselect', shortcuts: ['escape'], run: history.gestureActive ? history.cancelGesture : deselect },
+    moveNotes('notesLeft', 'arrowleft', 'Nudge notes', -project.pianoRoll.snap, 0),
+    moveNotes('notesRight', 'arrowright', 'Nudge notes', project.pianoRoll.snap, 0),
+    moveNotes('notesUp', 'arrowup', 'Move notes by a semitone', 0, 1),
+    moveNotes('notesDown', 'arrowdown', 'Move notes by a semitone', 0, -1),
+    moveNotes('notesOctaveUp', 'shift+arrowup', 'Move notes by an octave', 0, 12),
+    moveNotes('notesOctaveDown', 'shift+arrowdown', 'Move notes by an octave', 0, -12),
+    {
+      id: 'quantize',
+      label: 'Quantize notes',
+      shortcuts: ['q'],
+      pane: 'pianoRoll',
+      enabled: project.pianoRoll.clip.notes.length > 0,
+      run: () => dispatchPianoRoll(quantizeAction(project.pianoRoll)),
+    },
+    ...toolCommands,
+    { id: 'cancel', label: 'Cancel a drag, go back to Select, or deselect', shortcuts: ['escape'], run: cancel },
   ];
   useShortcuts(commands, pane, MAC);
+
+  // The first tool of each is the usual one, whose hint covers the whole window.
+  const usual = tool === null || tool === (pane === 'playlist' ? 'select' : 'pencil');
+  const hint = usual ? HINTS[pane] : TOOL_HINTS[tool];
 
   const menus = (
     <>
@@ -414,6 +487,7 @@ export function Workspace({ engine, store, assetLibrary, clipboard, opened, onOp
           onOpenPattern={(id) => {
             const recording = patterns.find((p) => p.id === id && p.source === 'audio');
             if (recording) {
+              setRecordingId(id);
               for (const sample of samplesUsed(recording)) void engine.previewSample(sample).catch(() => {});
               return;
             }
@@ -446,6 +520,10 @@ export function Workspace({ engine, store, assetLibrary, clipboard, opened, onOp
               project={project}
               dispatch={dispatch}
               songMode={mode === 'song'}
+              tool={playlistTool}
+              onToolChange={setPlaylistTool}
+              brushIds={{ ...openPatternIds, ...(recordingExists && { melody: recordingId! }) }}
+              dragCancelled={history.gestureCancelled}
               onSeek={seek}
               onOpenPattern={openPattern}
               onDropSound={(target, data) => void dropSound(target, droppedSound(data) ?? importDropped(data))}
@@ -478,6 +556,9 @@ export function Workspace({ engine, store, assetLibrary, clipboard, opened, onOp
                     state={project.pianoRoll}
                     dispatch={dispatchPianoRoll}
                     showPlayhead={mode === 'pattern'}
+                    tool={pianoRollTool}
+                    onToolChange={setPianoRollTool}
+                    dragCancelled={history.gestureCancelled}
                     dispatchTogether={(actions) => dispatch(actions.map((action) => ({ type: 'pianoRoll', action })), 'instrument')}
                     importedSounds={importedSounds}
                     onImportFiles={importDropped}
@@ -518,7 +599,7 @@ export function Workspace({ engine, store, assetLibrary, clipboard, opened, onOp
       </div>
 
       <footer className="flex h-[26px] shrink-0 items-center justify-between gap-4 bg-lcd px-2.5 text-[13px] whitespace-nowrap text-quiet">
-        <span className="truncate">{HINTS[editor ?? 'playlist']}</span>
+        <span className="truncate">{hint}</span>
         <div className="flex gap-3">
           {openElsewhere && (
             <p role="alert" className="text-red-300">

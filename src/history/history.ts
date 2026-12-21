@@ -83,7 +83,8 @@ export function historyReducer(state: HistoryState, action: HistoryAction): Hist
     case 'endGesture':
       return endGesture(state);
     case 'cancelGesture':
-      return hasEdits(state) ? { ...state, project: gesture!.before, gesture: { ...gesture!, cancelled: true } } : state;
+      // Even if nothing has changed yet: a tool may only act when the pointer is released.
+      return gesture && !gesture.cancelled ? { ...state, project: gesture.before, gesture: { ...gesture, cancelled: true } } : state;
     case 'undo': {
       // In the middle of a drag, the drag is what there is to undo.
       if (hasEdits(state)) return historyReducer(state, { type: 'cancelGesture' });

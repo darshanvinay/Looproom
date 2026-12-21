@@ -22,6 +22,14 @@ export interface ArrangementClip {
   patternId: string;
   start: number;
   length: number;
+  /**
+   * Step of the pattern the clip begins at; 0 if left out. Any number: patterns
+   * repeat both ways, and before the beginning of a recording there is silence.
+   * Whole for patterns; a recording can be slipped by less than a step.
+   */
+  offset?: number;
+  /** Kept, but not played. */
+  muted?: boolean;
 }
 
 export interface ArrangementState {
@@ -49,7 +57,20 @@ export type ArrangementAction =
   | { type: 'addTrack'; id: string }
   /** Only an empty extra melody track can go. */
   | { type: 'removeTrack'; id: string }
-  | { type: 'resizeClip'; id: string; length: number }
+  /**
+   * Move one edge of the clips by the same amount, up to the next clip. Moving
+   * the start leaves the music where it is and shows more or less of it.
+   */
+  | { type: 'resizeClips'; origins: readonly ArrangementClip[]; edge: 'start' | 'end'; delta: number }
+  /** Move the music inside the clips; the clips stay. */
+  | { type: 'slipClips'; origins: readonly ArrangementClip[]; delta: number }
+  /** Cut clips in two at a timeline position. `newId` is for the second part. */
+  | { type: 'sliceClips'; cuts: readonly { id: string; newId: string }[]; at: number }
+  | { type: 'setClipsMuted'; ids: readonly string[]; muted: boolean }
+  /** Exactly at `clip.start`, shortened if another clip comes sooner. Nothing happens if one is there. */
+  | { type: 'drawClip'; clip: ArrangementClip }
+  /** Adds those that fit whole where they are. */
+  | { type: 'paintClips'; clips: readonly ArrangementClip[] }
   /** `newIds[i]` becomes the id of the copy of `ids[i]`. */
   | { type: 'duplicateClips'; ids: readonly string[]; newIds: readonly string[] }
   | { type: 'deleteClips'; ids: readonly string[] }
@@ -65,9 +86,14 @@ export type ArrangementAction =
   | { type: 'setSnap'; snap: number }
   | { type: 'setBarWidth'; barWidth: number };
 
+/** Slipping a recording is this fine, in parts of a step. */
+const SLIP_PARTS = 24;
+
 export const SNAP_OPTIONS = [
   { label: 'Bar', steps: STEPS_PER_BAR },
+  { label: '1/2 bar', steps: STEPS_PER_BAR / 2 },
   { label: 'Beat', steps: STEPS_PER_BAR / 4 },
+  { label: '1/2 beat', steps: STEPS_PER_BAR / 8 },
   { label: '1/16', steps: 1 },
 ] as const;
 
@@ -171,6 +197,24 @@ function firstFreeShift(moving: readonly ArrangementClip[], others: readonly Arr
   }
 }
 
+/** Give each clip in `origins` new values, worked out from how it was when the drag began. An offset of 0 is left out. */
+function changeClips(
+  state: ArrangementState,
+  origins: readonly ArrangementClip[],
+  change: (origin: ArrangementClip) => Partial<Pick<ArrangementClip, 'start' | 'length' | 'offset'>>,
+): ArrangementState {
+  const byId = new Map(origins.map((o) => [o.id, o]));
+  const clips = state.clips.map((clip) => {
+    const origin = byId.get(clip.id);
+    if (!origin) return clip;
+    const { start = clip.start, length = clip.length, offset = clip.offset ?? 0 } = change(origin);
+    if (start === clip.start && length === clip.length && offset === (clip.offset ?? 0)) return clip;
+    const { offset: _, ...rest } = clip;
+    return offset === 0 ? { ...rest, start, length } : { ...rest, start, length, offset };
+  });
+  return clips.every((c, i) => c === state.clips[i]) ? state : { ...state, clips };
+}
+
 /** Adds clips at least `shift` steps further on, keeping their spacing. Unchanged if they don't fit on the timeline. */
 function addGroup(state: ArrangementState, group: readonly ArrangementClip[], shift: number): ArrangementState {
   const by = firstFreeShift(group, state.clips, shift);
@@ -232,16 +276,78 @@ export function arrangementReducer(state: ArrangementState, action: ArrangementA
       return canRemoveTrack(state, action.id)
         ? { ...state, tracks: state.tracks.filter((t) => t.id !== action.id) }
         : state;
-    case 'resizeClip': {
-      const clip = state.clips.find((c) => c.id === action.id);
-      if (!clip) return state;
-      const nextStart = Math.min(
-        MAX_STEPS,
-        ...state.clips.filter((c) => c.trackId === clip.trackId && c.start > clip.start).map((c) => c.start),
+    case 'resizeClips': {
+      const origins = action.origins.filter((o) => state.clips.some((c) => c.id === o.id));
+      if (origins.length === 0) return state;
+      const others = (o: ArrangementClip) => state.clips.filter((c) => c.trackId === o.trackId && c.id !== o.id);
+      // The others in the group count where they were when the drag began.
+      const originOf = new Map(origins.map((o) => [o.id, o]));
+      const at = (c: ArrangementClip) => originOf.get(c.id) ?? c;
+      let min = -Infinity;
+      let max = Infinity;
+      for (const o of origins) {
+        const near = others(o).map(at);
+        if (action.edge === 'end') {
+          min = Math.max(min, 1 - o.length);
+          max = Math.min(max, Math.min(MAX_STEPS, ...near.filter((c) => c.start > o.start).map((c) => c.start)) - endOf(o));
+        } else {
+          min = Math.max(min, Math.max(0, ...near.filter((c) => c.start < o.start).map(endOf)) - o.start);
+          max = Math.min(max, o.length - 1);
+        }
+      }
+      const delta = clamp(Math.round(action.delta), min, max);
+      return changeClips(state, origins, (o) =>
+        action.edge === 'end'
+          ? { length: o.length + delta }
+          : { start: o.start + delta, length: o.length - delta, offset: (o.offset ?? 0) + delta },
       );
-      const length = clamp(Math.round(action.length), 1, nextStart - clip.start);
-      if (length === clip.length) return state;
-      return { ...state, clips: state.clips.map((c) => (c === clip ? { ...c, length } : c)) };
+    }
+    case 'slipClips': {
+      const delta = Math.round(action.delta * SLIP_PARTS) / SLIP_PARTS;
+      return changeClips(state, action.origins, (o) => ({ offset: (o.offset ?? 0) - delta }));
+    }
+    case 'sliceClips': {
+      const at = Math.round(action.at);
+      const cuts = new Map(action.cuts.map((c) => [c.id, c.newId]));
+      let sliced = false;
+      const clips = state.clips.flatMap((c) => {
+        const newId = cuts.get(c.id);
+        if (!newId || at <= c.start || at >= endOf(c) || state.clips.some((o) => o.id === newId)) return [c];
+        sliced = true;
+        const first = at - c.start;
+        const { offset = 0, ...rest } = c;
+        const second = { ...rest, id: newId, start: at, length: c.length - first };
+        return [{ ...c, length: first }, offset + first === 0 ? second : { ...second, offset: offset + first }];
+      });
+      return sliced ? { ...state, clips } : state;
+    }
+    case 'setClipsMuted': {
+      const { ids, muted } = action;
+      if (!state.clips.some((c) => ids.includes(c.id) && (c.muted ?? false) !== muted)) return state;
+      const clips = state.clips.map((c) => {
+        if (!ids.includes(c.id)) return c;
+        const { muted: _, ...audible } = c;
+        return muted ? { ...audible, muted } : audible;
+      });
+      return { ...state, clips };
+    }
+    case 'drawClip': {
+      const { clip } = action;
+      const start = clamp(Math.round(clip.start), 0, MAX_STEPS - 1);
+      if (!state.tracks.some((t) => t.id === clip.trackId) || state.clips.some((c) => c.id === clip.id)) return state;
+      const near = state.clips.filter((c) => c.trackId === clip.trackId && endOf(c) > start);
+      const room = Math.min(MAX_STEPS, ...near.map((c) => c.start)) - start;
+      if (room <= 0) return state;
+      const drawn = { ...clip, start, length: clamp(Math.round(clip.length), 1, room) };
+      return { ...state, clips: [...state.clips, drawn], selectedIds: [drawn.id] };
+    }
+    case 'paintClips': {
+      const clips = [...state.clips];
+      for (const clip of action.clips) {
+        const fits = clip.start >= 0 && endOf(clip) <= MAX_STEPS && state.tracks.some((t) => t.id === clip.trackId);
+        if (fits && !clips.some((c) => c.id === clip.id || overlaps(c, clip))) clips.push(clip);
+      }
+      return clips.length === state.clips.length ? state : { ...state, clips };
     }
     case 'duplicateClips': {
       const copies: ArrangementClip[] = [];
