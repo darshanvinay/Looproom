@@ -37,6 +37,7 @@ export {
   effectiveGain,
   songEventsAtStep,
   songLength,
+  type AudioSongClip,
   type LoopRange,
   type MelodySongClip,
   type Song,

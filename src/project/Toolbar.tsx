@@ -129,7 +129,8 @@ export function Toolbar(props: ToolbarProps) {
         onChange={(e) => props.onOpenPattern(e.target.value)}
         className={`h-8 px-2 font-semibold ${RAISED} ${FOCUS}`}
       >
-        {patterns.map((p) => (
+        {/* Recordings have no editor to open. */}
+        {patterns.filter((p) => p.source !== 'audio').map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}
           </option>

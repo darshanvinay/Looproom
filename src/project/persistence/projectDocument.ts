@@ -26,7 +26,7 @@ import { HIGHEST_PITCH, LOWEST_PITCH, createInitialPianoRoll } from '../../piano
 import { INSTRUMENTS } from '../../sequencer/instruments';
 import { DEFAULT_VOLUME } from '../../sequencer/sequencerState';
 import { createInstrument } from '../../sounds/sound';
-import type { LibraryPattern, ProjectState } from '../projectState';
+import { trackSourceOf, type LibraryPattern, type ProjectState } from '../projectState';
 
 /**
  * The saved form of a project, separate from the in-memory `ProjectState` so
@@ -216,6 +216,10 @@ function readPattern(value: unknown, path: string): LibraryPattern {
   const saved = object(value, path);
   const base = { id: text(saved.id, `${path}.id`), name: text(saved.name, `${path}.name`) };
   const content = object(saved.content, `${path}.content`);
+  if (saved.source === 'audio') {
+    const seconds = number(content.seconds, `${path}.seconds`, 0, Number.MAX_VALUE);
+    return { ...base, source: 'audio', content: { sample: text(content.sample, `${path}.sample`), seconds } };
+  }
   return source(saved.source, `${path}.source`) === 'drums'
     ? { ...base, source: 'drums', content: readDrums(content, path) }
     : {
@@ -364,7 +368,7 @@ function readClips(
     const clip = object(item, path);
     const track = tracks.find((t) => t.id === clip.trackId) ?? fail(`${path} is on a missing track`);
     const pattern = patterns.find((p) => p.id === clip.patternId) ?? fail(`${path} uses a missing pattern`);
-    if (pattern.source !== track.source) fail(`${path} does not fit its track`);
+    if (trackSourceOf(pattern) !== track.source) fail(`${path} does not fit its track`);
     const start = whole(clip.start, `${path}.start`, 0, MAX_STEPS - 1);
     return {
       id: text(clip.id, `${path}.id`),

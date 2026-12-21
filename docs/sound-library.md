@@ -58,6 +58,19 @@ bus so a muted track can't silence it.
 - Hashing needs a secure page: `https://`, or `localhost` during development.
 - Decoded sounds stay in memory until deleted or the page closes.
 
+## Dropping sounds
+
+| Dropped on | Result |
+| --- | --- |
+| Empty space on a melody track | A sample becomes a recording there; an instrument starts a new melody |
+| A melody's clip | That melody plays with the sound |
+| Anywhere else on the playlist | The same as empty space, on a new track |
+| The piano roll | The open melody plays with the sound |
+
+Audio files from outside the browser are imported first, then treated the same.
+`useSoundDrop` does the playlist's part. See [arrangement.md](arrangement.md)
+for how recordings play.
+
 ## Next
 
-Dragging sounds onto drum rows, and onto the playlist as audio clips.
+Dragging sounds onto drum rows.

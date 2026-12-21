@@ -182,7 +182,7 @@ function AssetRow({ asset, preview, onPreview, onRename, onRemove }: AssetRowPro
         draggable
         className={NESTED_ROW}
         aria-busy={preview === 'loading'}
-        title={`Hear ${asset.name}, or drag it into the piano roll (${asset.fileName}, ${formatBytes(asset.size)})`}
+        title={`Hear ${asset.name}, or drag it onto the playlist or piano roll (${asset.fileName}, ${formatBytes(asset.size)})`}
         onDragStart={(e) => dragSound(e.dataTransfer, { kind: 'sample', url: assetUrl(asset.id), name: asset.name })}
         onClick={onPreview}
       >

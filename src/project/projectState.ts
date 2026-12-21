@@ -1,12 +1,13 @@
-import { createEmptyClip, createEmptyPattern, type InstrumentConfig, type MelodyClip, type Pattern, type TrackSource } from '../engine';
+import { createEmptyClip, createEmptyPattern, samplesOf, type InstrumentConfig, type MelodyClip, type Pattern, type TrackSource } from '../engine';
 import {
+  MAX_STEPS,
   arrangementReducer,
   createInitialArrangement,
   type ArrangementAction,
   type ArrangementState,
 } from '../arrangement/arrangementState';
 import { createInitialPianoRoll, pianoRollReducer, type PianoRollAction, type PianoRollState } from '../pianoRoll/pianoRollState';
-import { INSTRUMENTS, STEP_COUNT } from '../sequencer/instruments';
+import { INSTRUMENTS, STEPS_PER_BEAT, STEP_COUNT } from '../sequencer/instruments';
 import { createInstrument } from '../sounds/sound';
 import { createInitialState, sequencerReducer, type SequencerAction, type SequencerState } from '../sequencer/sequencerState';
 
@@ -22,7 +23,33 @@ import { createInitialState, sequencerReducer, type SequencerAction, type Sequen
 
 export type LibraryPattern =
   | { id: string; name: string; source: 'drums'; content: Pattern }
-  | { id: string; name: string; source: 'melody'; content: MelodyClip; instrument: InstrumentConfig };
+  | { id: string; name: string; source: 'melody'; content: MelodyClip; instrument: InstrumentConfig }
+  | { id: string; name: string; source: 'audio'; content: Recording };
+
+/** A sample placed on the playlist as it is, rather than played as notes. */
+export interface Recording {
+  /** Any address the engine can load a sample from. */
+  sample: string;
+  seconds: number;
+}
+
+/** Every sample address the pattern needs. */
+export function samplesUsed(pattern: LibraryPattern): string[] {
+  if (pattern.source === 'audio') return [pattern.content.sample];
+  return pattern.source === 'melody' ? samplesOf(pattern.instrument) : [];
+}
+
+/** Recordings go on the melody tracks; a drum track plays only beats. */
+export function trackSourceOf(pattern: Pick<LibraryPattern, 'source'>): TrackSource {
+  return pattern.source === 'drums' ? 'drums' : 'melody';
+}
+
+/** How long a new clip of the pattern is. A recording covers more steps at a faster tempo. */
+export function lengthInSteps(pattern: Pick<LibraryPattern, 'source' | 'content'>, bpm: number): number {
+  const { content } = pattern;
+  if ('length' in content) return content.length;
+  return Math.min(MAX_STEPS, Math.max(1, Math.ceil((content.seconds * bpm * STEPS_PER_BEAT) / 60)));
+}
 
 export interface ProjectState {
   patterns: readonly LibraryPattern[];
@@ -40,6 +67,7 @@ export type ProjectAction =
   | { type: 'openPattern'; id: string }
   /** Add a pattern and open it: a copy of the open one, or an empty one of the same length. */
   | { type: 'addPattern'; id: string; source: TrackSource; copy: boolean }
+  | { type: 'addRecording'; id: string; name: string; content: Recording }
   /** Swap in a whole project, e.g. one that was just loaded. */
   | { type: 'replaceProject'; project: ProjectState };
 
@@ -68,7 +96,7 @@ export function createInitialProject(): ProjectState {
 }
 
 function openPattern(state: ProjectState, pattern: LibraryPattern): ProjectState {
-  if (state.openPatternIds[pattern.source] === pattern.id) return state;
+  if (pattern.source === 'audio' || state.openPatternIds[pattern.source] === pattern.id) return state;
   const openPatternIds = { ...state.openPatternIds, [pattern.source]: pattern.id };
   return pattern.source === 'drums'
     ? { ...state, openPatternIds, sequencer: { ...state.sequencer, pattern: pattern.content } }
@@ -105,6 +133,11 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
     case 'openPattern': {
       const pattern = state.patterns.find((p) => p.id === action.id);
       return pattern ? openPattern(state, pattern) : state;
+    }
+    case 'addRecording': {
+      const { id, name, content } = action;
+      if (state.patterns.some((p) => p.id === id)) return state;
+      return { ...state, patterns: [...state.patterns, { id, name, source: 'audio', content }] };
     }
     case 'addPattern': {
       if (state.patterns.some((p) => p.id === action.id)) return state;

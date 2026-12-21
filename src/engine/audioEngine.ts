@@ -1,3 +1,4 @@
+import { AudioClipPlayer } from './audioClips';
 import { AudioContextManager, type ContextState } from './audioContextManager';
 import { Instrument } from './instrument';
 import type { InstrumentConfig } from './instrumentConfig';
@@ -11,6 +12,7 @@ import { SampleLibrary, type AssetReader } from './sampleLibrary';
 import { LookaheadScheduler } from './scheduler';
 import {
   advancePosition,
+  covers,
   effectiveGain,
   songEventsAtStep,
   songLength,
@@ -21,6 +23,7 @@ import { createDefaultTicker, type Ticker } from './ticker';
 import { clampBpm, secondsPerStep } from './timing';
 import { TrackBus } from './trackBus';
 import { VoiceSet } from './voices';
+import { waveformPeaks } from './waveform';
 
 /**
  * The engine's public face. It wires the modules together and is the only
@@ -77,6 +80,14 @@ const DEFAULT_INSTRUMENT: InstrumentConfig = {
  */
 export type PlaybackMode = 'pattern' | 'song';
 
+/** What the engine keeps for each melody track in the song. */
+interface MelodyTrack {
+  bus: TrackBus;
+  /** One for each instrument its clips use, by instrument id. */
+  players: Map<string, InstrumentPlayer>;
+  recordings: AudioClipPlayer;
+}
+
 export class AudioEngine {
   readonly stepsPerBeat: number;
   readonly samples: SampleLibrary;
@@ -92,8 +103,7 @@ export class AudioEngine {
   private readonly melodyPlayer: InstrumentPlayer;
   /** For hearing an instrument before choosing it. Created on first use. */
   private auditionPlayer: InstrumentPlayer | null = null;
-  /** Per melody track in the song, by track id: its bus, and a player for each instrument its clips use, by instrument id. */
-  private readonly melodyTracks = new Map<string, { bus: TrackBus; players: Map<string, InstrumentPlayer> }>();
+  private readonly melodyTracks = new Map<string, MelodyTrack>();
   /** Keys held down by hand, by pitch. The value tells one press of a key from the next. */
   private readonly heldKeys = new Map<number, symbol>();
   private readonly scheduler: LookaheadScheduler;
@@ -111,6 +121,8 @@ export class AudioEngine {
   private loop: LoopRange | null = null;
   /** The last scheduler step handled in song mode and where it fell on the timeline. */
   private songCursor = { step: 0, position: 0 };
+  /** Playback has begun but no step has been handled yet. */
+  private songJustStarted = false;
   /** Audio time the song ends, once that moment has been scheduled. */
   private endTime: number | null = null;
   private readonly endListeners = new Set<() => void>();
@@ -236,6 +248,11 @@ export class AudioEngine {
     return (await this.samples.load(url)).duration;
   }
 
+  /** The sound's outline, for drawing it: `buckets` levels from 0 to 1. */
+  async samplePeaks(url: string, buckets: number): Promise<number[]> {
+    return waveformPeaks((await this.samples.load(url)).getChannelData(0), buckets);
+  }
+
   stopPreview(): void {
     this.previewGeneration++;
     this.previews.stopAll();
@@ -245,6 +262,7 @@ export class AudioEngine {
   unloadSample(url: string): void {
     this.samples.remove(url);
     for (const player of this.players()) player.forgetSample(url);
+    for (const { recordings } of this.melodyTracks.values()) recordings.forget(url);
   }
 
   // ── Sequencer ───────────────────────────────────────────────────────
@@ -329,6 +347,7 @@ export class AudioEngine {
     this.song = song;
     this.songEnd = songLength(song);
     this.syncMelodyTracks();
+    this.prepareRecordings();
     this.applyMix();
   }
 
@@ -408,11 +427,13 @@ export class AudioEngine {
     this.assertNotDisposed();
     if (this.isPlaying) return;
     for (const player of this.players()) player.loadMissing();
+    this.prepareRecordings();
     const generation = this.transportGeneration;
     await this.contextManager.resume();
     // stop() (or dispose()) was called while we were waiting for resume().
     if (generation !== this.transportGeneration || this.disposed) return;
     this.songCursor = { step: 0, position: Math.max(0, Math.floor(fromStep)) };
+    this.songJustStarted = true;
     this.endTime = null;
     this.scheduler.start(this.context.currentTime + START_DELAY_SECONDS);
   }
@@ -425,6 +446,7 @@ export class AudioEngine {
     for (const instrument of this.instruments.values()) instrument.stopAll();
     this.heldKeys.clear();
     for (const { notes } of this.players()) notes.stopAll();
+    for (const { recordings } of this.melodyTracks.values()) recordings.stopAll();
     this.metronome.stopAll();
     this.stopPreview();
   }
@@ -439,7 +461,10 @@ export class AudioEngine {
     this.instruments.clear();
     this.metronome.dispose();
     for (const { notes } of this.players()) notes.dispose();
-    for (const { bus } of this.melodyTracks.values()) bus.dispose();
+    for (const { bus, recordings } of this.melodyTracks.values()) {
+      recordings.dispose();
+      bus.dispose();
+    }
     this.melodyTracks.clear();
     this.drumsBus.dispose();
     this.endListeners.clear();
@@ -463,22 +488,42 @@ export class AudioEngine {
    */
   private handleSongStep(step: number, time: number): void {
     if (this.endTime !== null) return;
-    const position = advancePosition(this.songCursor.position, step - this.songCursor.step, this.loop);
+    const elapsed = step - this.songCursor.step;
+    const position = advancePosition(this.songCursor.position, elapsed, this.loop);
+    const jumped = this.songJustStarted || position !== this.songCursor.position + elapsed;
+    this.songJustStarted = false;
     this.songCursor = { step, position };
     const looping = this.loop !== null && position < this.loop.end;
     if (!looping && position >= this.songEnd) {
       this.endTime = time;
+      this.playRecordings(position, time, jumped);
       return;
     }
     this.playhead.record(position, time);
     const { hits, notes } = songEventsAtStep(this.song, position, looping ? this.loop!.end : Infinity);
     for (const id of hits) this.instruments.get(id)?.trigger(time);
+    this.playRecordings(position, time, jumped);
     const stepSeconds = secondsPerStep(this.currentBpm, this.stepsPerBeat);
     for (const { trackId, instrumentId, note, offset, duration } of notes) {
       const player = this.melodyTracks.get(trackId)?.players.get(instrumentId);
       player?.notes.play(note.pitch, note.velocity, time + offset * stepSeconds, duration * stepSeconds);
     }
     this.metronome.onStep(position, time, this.stepsPerBeat);
+  }
+
+  private playRecordings(position: number, time: number, jumped: boolean): void {
+    const stepSeconds = secondsPerStep(this.currentBpm, this.stepsPerBeat);
+    for (const track of this.song.tracks) {
+      if (track.source !== 'melody') continue;
+      const covering = (track.recordings ?? []).filter((r) => covers(r, position));
+      this.melodyTracks.get(track.id)?.recordings.playAt(covering, position, time, stepSeconds, jumped);
+    }
+  }
+
+  private prepareRecordings(): void {
+    for (const track of this.song.tracks) {
+      if (track.source === 'melody') this.melodyTracks.get(track.id)?.recordings.prepare(track.recordings ?? []);
+    }
   }
 
   /** Stop the transport once the song's end is audible, letting the last sounds ring out. */
@@ -503,16 +548,19 @@ export class AudioEngine {
   /** Give every melody track in the song a bus and the instruments its clips use, and drop those of removed tracks. */
   private syncMelodyTracks(): void {
     const tracks = this.song.tracks.filter((t) => t.source === 'melody');
-    for (const [id, { bus, players }] of this.melodyTracks) {
+    for (const [id, { bus, players, recordings }] of this.melodyTracks) {
       if (tracks.some((t) => t.id === id)) continue;
       for (const { notes } of players.values()) notes.dispose();
+      recordings.dispose();
       bus.dispose();
       this.melodyTracks.delete(id);
     }
     for (const { id, clips } of tracks) {
       let track = this.melodyTracks.get(id);
       if (!track) {
-        track = { bus: new TrackBus(this.context, this.master), players: new Map() };
+        const bus = new TrackBus(this.context, this.master);
+        const recordings = new AudioClipPlayer(this.context, bus.input, (sample) => this.samples.load(sample));
+        track = { bus, players: new Map(), recordings };
         this.melodyTracks.set(id, track);
       }
       const { bus, players } = track;

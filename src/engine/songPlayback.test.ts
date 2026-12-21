@@ -5,7 +5,7 @@ import type { MelodyClip } from './melody';
 import { stepsFromString } from './pattern';
 import { midiToFrequency } from './pitch';
 import { SYNTH_PRESETS } from './presets';
-import type { MelodySongClip, Song, TrackMix } from './song';
+import type { AudioSongClip, MelodySongClip, Song, TrackMix } from './song';
 import { FakeAudioContext, ManualTicker, type FakeGain } from './testing/fakes';
 
 /** The whole engine in song mode, with fake Web Audio and a hand-driven ticker. */
@@ -236,6 +236,81 @@ describe('AudioEngine song mode', () => {
     engine.stop();
     engine.setSong(song([{ ...first }]));
     expect(padVoice.isConnected).toBe(false);
+  });
+
+  describe('recordings', () => {
+    /** One track with a recording of 100 s, or as given. */
+    const withRecordings = (...recordings: Partial<AudioSongClip>[]): Song => ({
+      tracks: [{ ...mix, id: 'melody', source: 'melody', clips: [], recordings: recordings.map((r, i) => ({ id: `r${i}`, start: 0, length: 64, sample: '/loop.wav', ...r })) }],
+    });
+    const settle = () => new Promise((resolve) => setTimeout(resolve));
+    const played = () => context.sources.map((s) => [s.startTime, s.offset]);
+    beforeEach(() => {
+      context.decodeAudioData = (async () => ({ duration: 100 })) as never;
+    });
+
+    it('starts one at its place, once, and cuts it at the end of its clip', async () => {
+      engine.setSong(withRecordings({ start: 4, length: 8 }));
+      await settle();
+      await engine.start();
+      advanceTo(at(20));
+      expect(played()).toEqual([[at(4), 0]]);
+      expect(context.sources[0]!.stopTime).toBeCloseTo(at(12), 1);
+      expect(context.sources[0]!.stopTime).toBeGreaterThanOrEqual(at(12));
+    });
+
+    it('starts in the middle when playback does', async () => {
+      engine.setSong(withRecordings({ start: 4 }));
+      await settle();
+      await engine.start(20);
+      advanceTo(at(2));
+      expect(played()).toEqual([[at(0), 16 * STEP]]);
+    });
+
+    it('jumps back with the loop', async () => {
+      engine.setSong(withRecordings({}));
+      engine.setLoop({ start: 8, end: 16 });
+      await settle();
+      await engine.start(8);
+      advanceTo(at(9));
+      expect(played()).toEqual([[at(0), 8 * STEP], [at(8), 8 * STEP]]);
+      expect(context.sources[0]!.stopTime).toBeCloseTo(at(8), 1);
+    });
+
+    it('joins in at the right place when it finishes loading late', async () => {
+      engine.setSong(withRecordings({}));
+      await engine.start();
+      advanceTo(at(3)); // no chance to load yet: nothing async has run
+      expect(played()).toEqual([]);
+      await settle();
+      advanceTo(at(6));
+      expect(played()).toHaveLength(1);
+      const [when, offset] = played()[0]!;
+      expect(offset).toBeCloseTo(when! - at(0), 9);
+    });
+
+    it('is silenced by stop() and cleaned up', async () => {
+      engine.setSong(withRecordings({}));
+      await settle();
+      await engine.start();
+      advanceTo(at(2));
+      engine.stop();
+      const [source] = context.sources;
+      expect(source!.stopTime).toBeLessThanOrEqual(context.currentTime + 0.02);
+      source!.finish();
+      expect(source!.isConnected).toBe(false);
+    });
+
+    it('stops one that is moved or removed while it plays, and nothing else', async () => {
+      engine.setSong(withRecordings({}, { sample: '/other.wav' }));
+      await settle();
+      await engine.start();
+      advanceTo(at(2));
+      engine.setSong(withRecordings({}));
+      advanceTo(at(4));
+      expect(context.sources).toHaveLength(2);
+      expect(context.sources.map((s) => s.stopTime !== null)).toEqual([false, true]);
+    });
   });
 
   it('stops when the mode changes, and rejects an invalid loop', async () => {

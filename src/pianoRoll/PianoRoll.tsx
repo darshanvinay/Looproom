@@ -144,6 +144,7 @@ export function PianoRoll({
 
   const [soundError, setSoundError] = useState<string | null>(null);
   const [dropping, setDropping] = useState(false);
+  const [loadingSound, setLoadingSound] = useState<string | null>(null);
   const latestChoice = useRef(0);
   useEffect(() => setSoundError(null), [instrument.id]);
 
@@ -166,16 +167,19 @@ export function PianoRoll({
     setSoundError(null);
     const next = withSound(instrument, sound);
     if (sound.kind === 'preset') {
+      setLoadingSound(null);
       dispatch({ type: 'setInstrument', instrument: next });
       void engine.auditionInstrument(next);
       return;
     }
     let seconds: number | null = null;
+    setLoadingSound(sound.name);
     try {
       seconds = await engine.loadSample(sound.url);
     } catch (error) {
       console.warn('Looproom: could not load a sound for the sampler', error);
     }
+    if (choice === latestChoice.current) setLoadingSound(null);
     // While it loaded, the user may have picked another sound or opened another melody.
     if (choice !== latestChoice.current || stateRef.current.instrument.id !== instrument.id) return;
     if (seconds === null) {
@@ -372,9 +376,9 @@ export function PianoRoll({
       }}
       onDrop={onDrop}
     >
-      {dropping && (
-        <div className="pointer-events-none absolute inset-0 z-40 grid place-items-center border-2 border-accent bg-app/70 text-base font-semibold">
-          Drop to play this melody with the sound
+      {(dropping || loadingSound !== null) && (
+        <div role="status" className="pointer-events-none absolute inset-0 z-40 grid place-items-center border-2 border-accent bg-app/70 text-base font-semibold">
+          {dropping ? 'Drop to play this melody with the sound' : `Loading "${loadingSound}"…`}
         </div>
       )}
       <InstrumentPanel

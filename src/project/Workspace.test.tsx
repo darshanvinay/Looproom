@@ -53,6 +53,7 @@ function createFakeEngine() {
     setMetronomeEnabled: vi.fn(),
     previewSample: vi.fn(async (_url: string) => {}),
     loadSample: vi.fn(async (_url: string) => 1),
+    samplePeaks: vi.fn(async (_url: string, _buckets: number) => [0, 1, 0.5]),
     stopPreview: vi.fn(),
     unloadSample: vi.fn(),
   };
@@ -583,6 +584,82 @@ describe('Workspace', () => {
       expect(engine.bpm).toBe(77);
       expect(screen.getByText(/Opened your last saved project/)).toBeTruthy();
     });
+  });
+});
+
+describe('dropping sounds on the playlist', () => {
+  /** Drag something from the browser over `target` and drop it at `x`. */
+  const drop = async (title: RegExp, target: HTMLElement, x: number) => {
+    const data = new Map<string, string>();
+    const dataTransfer = {
+      setData: (type: string, value: string) => void data.set(type, value),
+      getData: (type: string) => data.get(type) ?? '',
+      get types() {
+        return [...data.keys()];
+      },
+    };
+    fireEvent.dragStart(screen.getByTitle(title), { dataTransfer });
+    const at = (event: Event) => {
+      Object.defineProperty(event, 'clientX', { value: x }); // jsdom's drag events have no position
+      return event;
+    };
+    fireEvent(target, at(createEvent.dragOver(target, { dataTransfer })));
+    screen.getByText(/^Drop on an empty spot/);
+    await act(async () => void fireEvent(target, at(createEvent.drop(target, { dataTransfer }))));
+  };
+  type MelodyTrack = Extract<Song['tracks'][number], { source: 'melody' }>;
+  const melodyTracks = () => engine.song!.tracks.slice(1) as MelodyTrack[];
+
+  it('places a sample on an empty spot as a recording as long as the sound', async () => {
+    engine.loadSample.mockResolvedValueOnce(5); // 5 s at 120 BPM = 40 steps
+    await drop(/^Hear 808,/, lane('melody'), 2.5 * BAR);
+    expect(melodyTracks()[0]!.recordings).toMatchObject([{ start: 32, length: 40, sample: '/samples/808.wav' }]);
+    expect(melodyTracks()[0]!.clips).toEqual([]);
+    expect(screen.queryByText(/^Drop on|^Loading/)).toBeNull();
+    await act(async () => {});
+    screen.getByTestId('waveform');
+
+    // Again further on: the same recording, not another entry in the browser.
+    await drop(/^Hear 808,/, lane('melody'), 10 * BAR);
+    expect(melodyTracks()[0]!.recordings!.map((r) => r.start)).toEqual([32, 160]);
+    expect(screen.getAllByTitle(/^Click to hear 808/)).toHaveLength(1);
+  });
+
+  it('puts it on a new track anywhere no track takes it', async () => {
+    await drop(/^Hear Kick,/, screen.getByTestId('timeline'), 144 + 1.5 * BAR);
+    expect(melodyTracks()).toHaveLength(2);
+    expect(melodyTracks()[1]!.recordings).toHaveLength(1);
+    await drop(/^Hear Kick,/, lane('drums'), 0);
+    expect(melodyTracks()).toHaveLength(3);
+  });
+
+  it('gives a melody the sound dropped on its clip, and opens it', async () => {
+    click('Add Melody 1 to the playlist');
+    await drop(/^Hear 808,/, lane('melody'), 10);
+    expect(melodyTracks()[0]!.clips[0]!.instrument).toMatchObject({ type: 'sampler', name: '808' });
+    expect(melodyTracks()[0]!.recordings).toEqual([]);
+    screen.getByRole('region', { name: /^Piano roll: Melody 1/ });
+  });
+
+  it('starts a new melody with an instrument dropped on an empty spot', async () => {
+    await drop(/^Hear Warm Pad,/, lane('melody'), BAR + 5);
+    expect(melodyTracks()[0]!.clips).toMatchObject([{ start: 16, length: 32, instrument: { name: 'Warm Pad' } }]);
+    screen.getByRole('region', { name: /^Piano roll: Melody 2/ });
+  });
+
+  it('says when a sound cannot be used and leaves the playlist alone', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    engine.loadSample.mockRejectedValueOnce(new Error('damaged'));
+    await drop(/^Hear 808,/, lane('melody'), 10);
+    expect(screen.getByRole('alert').textContent).toMatch(/"808" can't be played/);
+    expect(melodyTracks()[0]!.recordings).toEqual([]);
+  });
+
+  it('takes an audio file straight from outside the browser', async () => {
+    const dataTransfer = { types: ['Files'], files: [wavFile('My beat.wav')], items: [], getData: () => '' };
+    fireEvent.drop(lane('melody'), { dataTransfer });
+    await vi.waitFor(() => expect(melodyTracks()[0]!.recordings).toHaveLength(1));
+    screen.getByTitle(/^Click to hear My beat/);
   });
 });
 

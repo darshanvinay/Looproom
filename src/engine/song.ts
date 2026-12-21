@@ -36,6 +36,15 @@ export interface MelodySongClip extends SongClip<MelodyClip> {
   instrument: InstrumentConfig;
 }
 
+/** A recording on the timeline. It plays from its beginning, once, and is cut at the end of the clip. */
+export interface AudioSongClip {
+  id: string;
+  start: number;
+  length: number;
+  /** Any address SampleLibrary can load. */
+  sample: string;
+}
+
 /**
  * There can be any number of melody tracks: each has its own volume bus and
  * its own copy of the instruments its clips use. The drum instruments share one bus, so there is at most one drum track.
@@ -43,7 +52,7 @@ export interface MelodySongClip extends SongClip<MelodyClip> {
 export type SongTrack = TrackMix & { id: string } &
   (
     | { source: 'drums'; clips: readonly SongClip<Pattern>[] }
-    | { source: 'melody'; clips: readonly MelodySongClip[] }
+    | { source: 'melody'; clips: readonly MelodySongClip[]; recordings?: readonly AudioSongClip[] }
   );
 
 export interface Song {
@@ -61,6 +70,7 @@ export function songLength(song: Song): number {
   let end = 0;
   for (const track of song.tracks) {
     for (const clip of track.clips) end = Math.max(end, clip.start + clip.length);
+    if (track.source === 'melody') for (const r of track.recordings ?? []) end = Math.max(end, r.start + r.length);
   }
   return end;
 }
@@ -121,6 +131,6 @@ export function songEventsAtStep(song: Song, position: number, limit = Infinity)
   return events;
 }
 
-function covers(clip: SongClip<unknown>, position: number): boolean {
+export function covers(clip: { start: number; length: number }, position: number): boolean {
   return position >= clip.start && position < clip.start + clip.length;
 }

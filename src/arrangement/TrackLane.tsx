@@ -1,5 +1,7 @@
-import { useRef, type Dispatch, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
+import { useRef, useState, type Dispatch, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
 import type { LibraryPattern } from '../project/projectState';
+import type { SoundTarget } from '../project/useSoundDrop';
+import { isSoundDrag } from '../sounds/sound';
 import {
   MAX_TRACKS,
   type ArrangementAction,
@@ -10,7 +12,9 @@ import {
 import { ClipView } from './ClipView';
 import { RESIZE_HANDLE_PX, TRACK_HEIGHT, snapFloor, snapRound } from './geometry';
 import { patternDragType } from './patternDrag';
-import { capturePointer, pointerX, pointerY } from '../ui/pointer';
+import type { LoadPeaks } from './RecordingPreview';
+import { SoundDropMarker } from './SoundDropMarker';
+import { capturePointer, isFileDrag, pointerX, pointerY } from '../ui/pointer';
 
 /** What the pointer is doing between pointerdown and pointerup. */
 type Drag =
@@ -54,6 +58,10 @@ interface TrackLaneProps {
   onOpenPattern: (patternId: string) => void;
   /** A pattern was dropped here from the browser. */
   onDropPattern: (track: ArrangementTrack, patternId: string, start: number) => void;
+  /** A sound or an audio file was dropped here. */
+  onDropSound: (target: SoundTarget, data: DataTransfer) => void;
+  bpm: number;
+  loadPeaks: LoadPeaks;
 }
 
 export function TrackLane({
@@ -69,6 +77,9 @@ export function TrackLane({
   onMoveToNewTrack,
   onOpenPattern,
   onDropPattern,
+  onDropSound,
+  bpm,
+  loadPeaks,
 }: TrackLaneProps) {
   const drag = useRef<Drag | null>(null);
   const { snap, selectedIds } = state;
@@ -166,13 +177,40 @@ export function TrackLane({
     if (!clipAtX(x)) onAddClip(track, snapFloor(x / stepWidth, snap));
   };
 
+  const [soundOver, setSoundOver] = useState<SoundTarget | null>(null);
+  /** What a sound dropped here would do. Null where it can't go. */
+  const soundTarget = (e: DragEvent<HTMLDivElement>): SoundTarget | null => {
+    if (track.source !== 'melody' || !(isSoundDrag(e.dataTransfer) || isFileDrag(e))) return null;
+    const x = pointerX(e);
+    const clip = clipAtX(x);
+    if (!clip) return { kind: 'space', trackId: track.id, start: snapFloor(x / stepWidth, snap) };
+    return patterns.get(clip.patternId)?.source === 'melody' ? { kind: 'melody', patternId: clip.patternId } : null;
+  };
+  const showSoundOver = (target: SoundTarget | null) => {
+    if (JSON.stringify(target) !== JSON.stringify(soundOver)) setSoundOver(target);
+  };
+
   const onDragOver = (e: DragEvent<HTMLDivElement>) => {
+    const target = soundTarget(e);
+    showSoundOver(target);
+    if (target) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      return;
+    }
     // Only patterns this track can play; anything else keeps the "no drop" cursor.
     if (!e.dataTransfer.types.includes(patternDragType(track.source))) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
   };
   const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    const target = soundTarget(e);
+    showSoundOver(null);
+    if (target) {
+      e.preventDefault();
+      onDropSound(target, e.dataTransfer);
+      return;
+    }
     const patternId = e.dataTransfer.getData(patternDragType(track.source));
     if (!patternId) return;
     e.preventDefault();
@@ -191,17 +229,25 @@ export function TrackLane({
       onDoubleClick={onDoubleClick}
       onDragOver={onDragOver}
       onDrop={onDrop}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) showSoundOver(null);
+      }}
     >
+      {soundOver?.kind === 'space' && <SoundDropMarker start={soundOver.start} stepWidth={stepWidth} />}
       {clips.map((clip) => {
         const pattern = patterns.get(clip.patternId);
+        const target = soundOver?.kind === 'melody' && soundOver.patternId === clip.patternId;
         return (
           pattern && (
             <ClipView
               key={clip.id}
+              dropLabel={target ? `Play ${pattern.name} with this sound` : undefined}
               clip={clip}
               pattern={pattern}
               selected={selectedIds.includes(clip.id)}
               stepWidth={stepWidth}
+              bpm={bpm}
+              loadPeaks={loadPeaks}
               onOpen={open}
             />
           )

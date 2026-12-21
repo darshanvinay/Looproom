@@ -7,7 +7,7 @@ playing them as a song.
 
 ```
 Project
-├─ patterns          library: { id, name, source: 'drums' | 'melody', content }
+├─ patterns          library: { id, name, source: 'drums' | 'melody' | 'audio', content }
 ├─ openPatternIds    which pattern each editor has open
 ├─ sequencer         drum editor state (pattern, BPM, instrument volumes)
 ├─ pianoRoll         melody editor state (clip, selection, volume)
@@ -67,11 +67,26 @@ scheduler step (counts up forever) ──advancePosition──► timeline posit
 `buildSong` resolves pattern ids to pattern objects, by reference, before the
 song goes to the engine.
 
+## Recordings
+
+A sample dropped on the playlist is a pattern with `source: 'audio'`: a sample
+address and its length in seconds. Its clips go on melody tracks.
+
+- **It plays from wherever the song is.** On each step `AudioClipPlayer` is told
+  which clips cover that step and makes what sounds match, starting partway in
+  if needed. That covers starting mid-song, loops, edits during playback and
+  files that finish loading late.
+- **It keeps its own speed.** Changing the tempo doesn't stretch it. A clip's
+  length is in steps, so after a tempo change it may cut the end off or leave a
+  gap; drag its right edge to fix that.
+- **It doesn't repeat.** A clip longer than the recording ends in silence.
+- **Nothing is heard in PAT mode**, which plays only the open beat and melody.
+
 ## Mixing
 
 ```
 instrument channels ─► drums bus ──┐
-each melody's instrument ─► its track's bus ─┼─► master
+instruments, recordings ─► their track's bus ─┼─► master
 ```
 
 Mute, solo and track volume set the bus gain, separate from the volumes in the
@@ -94,6 +109,7 @@ solo.
 ```
 src/engine/song.ts            Song types, step lookup, loop and solo rules (pure)
 src/engine/trackBus.ts        Per-track gain stage
+src/engine/audioClips.ts      Plays recordings
 src/project/
   projectState.ts             Project reducer and pattern library
   buildSong.ts                Arrangement -> engine song
@@ -104,6 +120,8 @@ src/arrangement/
   geometry.ts                 Layout, snapping and zoom math (pure)
   useArrangementEngine.ts     Playhead drawing, view following, position readout
   useClipCommands.ts          Duplicate, delete, loop selection
+  RecordingPreview.tsx        Waveform in a clip
+  SoundDropMarker.tsx         Where a dragged sound would start
   patternDrag.ts              Data type for dragging patterns to a track
   Arrangement.tsx             Tools, keyboard, timeline layout
   TimelineRuler.tsx           Loop lane and bar numbers

@@ -28,6 +28,7 @@
 
   --color-drums: #e8925c;
   --color-melody: #86c26b;
+  --color-audio: #6fb3d9;
 }
 
 /* A vertical volume fader. Tailwind can't reach the thumb and track in every browser. */

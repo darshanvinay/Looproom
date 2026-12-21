@@ -7,14 +7,14 @@ import { useClipCommands } from '../arrangement/useClipCommands';
 import type { AssetLibrary } from '../assets/assetLibrary';
 import { filesFromDrop } from '../assets/importFiles';
 import { useAssets } from '../assets/useAssets';
-import { assetUrl, samplesOf, type AudioEngine, type PlaybackMode, type TrackSource } from '../engine';
+import { assetUrl, type AudioEngine, type PlaybackMode, type TrackSource } from '../engine';
 import { Mixer } from '../mixer/Mixer';
 import { PianoRoll, PianoRollTools } from '../pianoRoll/PianoRoll';
 import type { PianoRollAction } from '../pianoRoll/pianoRollState';
 import { Sequencer } from '../sequencer/Sequencer';
 import type { SequencerAction } from '../sequencer/sequencerState';
 import { useSpaceBar, useTransport } from '../sequencer/useSequencerEngine';
-import { createInstrument, isMissingSound, type Sound } from '../sounds/sound';
+import { createInstrument, droppedSound, isMissingSample, type Sound } from '../sounds/sound';
 import { Menu } from '../ui/Menu';
 import { FLAT } from '../ui/styles';
 import { Browser } from './Browser';
@@ -22,9 +22,18 @@ import { EditorWindow } from './EditorWindow';
 import type { RestoredProject } from './persistence/projectStorage';
 import type { ProjectStore } from './persistence/projectStore';
 import { useProjectPersistence, type AutosaveStatus } from './persistence/useProjectPersistence';
-import { newPatternId, projectReducer, type LibraryPattern, type ProjectState } from './projectState';
+import {
+  lengthInSteps,
+  newPatternId,
+  projectReducer,
+  samplesUsed,
+  trackSourceOf,
+  type LibraryPattern,
+  type ProjectState,
+} from './projectState';
 import { Toolbar, type EditorId } from './Toolbar';
 import { useProjectSync, type ProjectEngine } from './useProjectSync';
+import { useSoundDragActive, useSoundDrop } from './useSoundDrop';
 
 const AUTOSAVE_LABELS: Record<AutosaveStatus, string> = {
   saved: 'Changes autosaved',
@@ -34,7 +43,7 @@ const AUTOSAVE_LABELS: Record<AutosaveStatus, string> = {
 
 /** One line at the bottom of the screen about what the open window does. */
 const HINTS: Record<EditorId | 'playlist', string> = {
-  playlist: 'Click a clip to open it. Drag it to move it, or below the last track to play it at the same time. Drag its right edge to change its length.',
+  playlist: 'Click a clip to open it. Drag it to move it, or below the last track to play it at the same time. Drag sounds here from the browser or Finder.',
   pianoRoll: 'Click to draw a note, right-click to delete it. Drag a sound or an audio file here to play the melody with it.',
   channelRack: 'Click a step to turn it on or off. Click a name to hear that sound.',
   mixer: 'Drag a fader to set a level. Track levels, mute and solo are heard when SONG is on.',
@@ -55,7 +64,7 @@ const EDITOR_FOR: Record<TrackSource, 'channelRack' | 'pianoRoll'> = { drums: 'c
 
 export type WorkspaceEngine = ProjectEngine &
   ArrangementEngine &
-  Pick<AudioEngine, 'setPlaybackMode' | 'setMetronomeEnabled' | 'previewSample' | 'stopPreview' | 'unloadSample'>;
+  Pick<AudioEngine, 'setPlaybackMode' | 'setMetronomeEnabled' | 'previewSample' | 'stopPreview' | 'unloadSample' | 'samplePeaks'>;
 
 /**
  * Clicking a button with the mouse doesn't focus it, so Space keeps meaning
@@ -117,7 +126,7 @@ export function Workspace({ engine, store, assetLibrary, restored }: WorkspacePr
     () =>
       new Set(
         patterns
-          .filter((p) => assets.status === 'ready' && p.source === 'melody' && isMissingSound(p.instrument, assets.assets))
+          .filter((p) => assets.status === 'ready' && samplesUsed(p).some((s) => isMissingSample(s, assets.assets)))
           .map((p) => p.id),
       ),
     [patterns, assets.status, assets.assets],
@@ -197,23 +206,37 @@ export function Workspace({ engine, store, assetLibrary, restored }: WorkspacePr
   };
   const openPattern = (id: string) => {
     const pattern = patterns.find((p) => p.id === id);
-    if (!pattern) return;
+    if (!pattern || pattern.source === 'audio') return;
     dispatch({ type: 'openPattern', id });
     showEditor(EDITOR_FOR[pattern.source]);
   };
   const addPattern = (source: TrackSource, copy: boolean) =>
     dispatch({ type: 'addPattern', id: newPatternId(), source, copy });
-  const addClip = ({ id, source, content }: LibraryPattern) => {
+  const addClip = (pattern: LibraryPattern) => {
+    const source = trackSourceOf(pattern);
+    const length = lengthInSteps(pattern, project.sequencer.bpm);
     const start = snapFloor(cursor, arrangement.snap);
     // With no track free there, the first one takes it at its next free space.
     const track =
-      freeTrackAt(arrangement, source, start, content.length) ?? arrangement.tracks.find((t) => t.source === source);
+      freeTrackAt(arrangement, source, start, length) ?? arrangement.tracks.find((t) => t.source === source);
     if (!track) return;
     dispatchArrangement({
       type: 'addClip',
-      clip: { id: newClipId(), trackId: track.id, patternId: id, start, length: content.length },
+      clip: { id: newClipId(), trackId: track.id, patternId: pattern.id, start, length },
     });
   };
+
+  const { dropSound, status: soundStatus } = useSoundDrop({
+    engine,
+    project,
+    dispatch,
+    onOpenPianoRoll: () => {
+      showEditor('pianoRoll');
+      setActivePane('editor');
+    },
+  });
+  const soundDragged = useSoundDragActive();
+  const loadPeaks = useCallback((sample: string, buckets: number) => engine.samplePeaks(sample, buckets), [engine]);
 
   const patternName = (source: TrackSource) => patterns.find((p) => p.id === openPatternIds[source])?.name ?? '';
   const patternTools = (source: TrackSource) => (
@@ -295,6 +318,11 @@ export function Workspace({ engine, store, assetLibrary, restored }: WorkspacePr
           patterns={patterns}
           currentPatternId={currentPatternId}
           onOpenPattern={(id) => {
+            const recording = patterns.find((p) => p.id === id && p.source === 'audio');
+            if (recording) {
+              for (const sample of samplesUsed(recording)) void engine.previewSample(sample).catch(() => {});
+              return;
+            }
             openPattern(id);
             setActivePane('editor');
           }}
@@ -303,7 +331,7 @@ export function Workspace({ engine, store, assetLibrary, restored }: WorkspacePr
           onPreviewPreset={(preset) => void engine.auditionInstrument(createInstrument('audition', preset))}
           silentPatternIds={silentPatternIds}
           usersOf={({ id }) =>
-            patterns.filter((p) => p.source === 'melody' && samplesOf(p.instrument).includes(assetUrl(id))).map((p) => p.name)
+            patterns.filter((p) => samplesUsed(p).includes(assetUrl(id))).map((p) => p.name)
           }
           assets={assets}
           onPreviewAsset={({ id }) => engine.previewSample(assetUrl(id))}
@@ -326,6 +354,10 @@ export function Workspace({ engine, store, assetLibrary, restored }: WorkspacePr
               onSeek={seek}
               onOpenPattern={openPattern}
               keysActive={activePane === 'playlist'}
+              onDropSound={(target, data) => void dropSound(target, droppedSound(data) ?? importDropped(data))}
+              soundDragged={soundDragged}
+              soundStatus={soundStatus}
+              loadPeaks={loadPeaks}
             />
           </div>
 

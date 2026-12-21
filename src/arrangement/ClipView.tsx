@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import type { LibraryPattern } from '../project/projectState';
+import { RecordingPreview, type LoadPeaks } from './RecordingPreview';
 import type { ArrangementClip } from './arrangementState';
 import { RESIZE_HANDLE_PX, formatPosition } from './geometry';
 import { TRACK_STYLES } from './trackStyles';
@@ -10,12 +11,16 @@ interface ClipViewProps {
   pattern: LibraryPattern;
   selected: boolean;
   stepWidth: number;
+  bpm: number;
+  loadPeaks: LoadPeaks;
+  /** Shown over the clip while something that can be dropped on it is held there. */
+  dropLabel?: string;
   /** Enter on a focused clip. */
   onOpen: (clip: ArrangementClip) => void;
 }
 
 /** One coloured clip. Pointer editing is handled by the lane it sits on. */
-export const ClipView = memo(function ClipView({ clip, pattern, selected, stepWidth, onOpen }: ClipViewProps) {
+export const ClipView = memo(function ClipView({ clip, pattern, selected, stepWidth, bpm, loadPeaks, dropLabel, onOpen }: ClipViewProps) {
   const style = TRACK_STYLES[pattern.source];
   return (
     <div
@@ -35,14 +40,25 @@ export const ClipView = memo(function ClipView({ clip, pattern, selected, stepWi
       style={{ left: clip.start * stepWidth, width: clip.length * stepWidth - 1 }}
     >
       <div className={`truncate px-1.5 text-xs leading-4 font-semibold text-on-accent ${style.solid}`}>{pattern.name}</div>
-      <ClipPreview pattern={pattern} length={clip.length} />
+      {pattern.source === 'audio' ? (
+        <RecordingPreview recording={pattern.content} length={clip.length} bpm={bpm} loadPeaks={loadPeaks} />
+      ) : (
+        <ClipPreview pattern={pattern} length={clip.length} />
+      )}
+      {dropLabel && (
+        <span className="pointer-events-none absolute inset-0 z-10 flex items-center border-2 border-accent bg-app/80 px-2 text-xs font-semibold">
+          {dropLabel}
+        </span>
+      )}
       <span className="absolute inset-y-0 right-0 cursor-ew-resize hover:bg-white/20" style={{ width: RESIZE_HANDLE_PX }} aria-hidden />
     </div>
   );
 });
 
+type NotePattern = Exclude<LibraryPattern, { source: 'audio' }>;
+
 /** Miniature of the pattern's hits or notes, repeated the way the clip plays it. */
-const ClipPreview = memo(function ClipPreview({ pattern, length }: { pattern: LibraryPattern; length: number }) {
+const ClipPreview = memo(function ClipPreview({ pattern, length }: { pattern: NotePattern; length: number }) {
   const { marks, rows } = previewMarks(pattern);
   const patternLength = pattern.content.length;
   const repeats = Array.from({ length: Math.ceil(length / patternLength) }, (_, i) => i * patternLength);
@@ -74,7 +90,7 @@ interface Mark {
   width: number;
 }
 
-function previewMarks(pattern: LibraryPattern): { marks: Mark[]; rows: number } {
+function previewMarks(pattern: NotePattern): { marks: Mark[]; rows: number } {
   if (pattern.source === 'drums') {
     const tracks = Object.entries(pattern.content.tracks);
     const marks = tracks.flatMap(([id, steps], row) =>

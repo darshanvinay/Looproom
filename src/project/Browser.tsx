@@ -11,7 +11,7 @@ import { isFileDrag } from '../ui/pointer';
 import { FOCUS } from '../ui/styles';
 import { Folder, ROW } from './BrowserFolder';
 import { ImportedSounds, type PreviewState } from './ImportedSounds';
-import type { LibraryPattern } from './projectState';
+import { trackSourceOf, type LibraryPattern } from './projectState';
 
 interface BrowserProps {
   patterns: readonly LibraryPattern[];
@@ -113,9 +113,9 @@ export function Browser({
                 type="button"
                 draggable
                 aria-current={pattern.id === currentPatternId || undefined}
-                title={`Click to edit ${pattern.name}, or drag it onto the playlist`}
+                title={`Click to ${pattern.source === 'audio' ? 'hear' : 'edit'} ${pattern.name}, or drag it onto the playlist`}
                 onDragStart={(e) => {
-                  e.dataTransfer.setData(patternDragType(pattern.source), pattern.id);
+                  e.dataTransfer.setData(patternDragType(trackSourceOf(pattern)), pattern.id);
                   e.dataTransfer.effectAllowed = 'copy';
                 }}
                 onClick={() => onOpenPattern(pattern.id)}
@@ -146,7 +146,7 @@ export function Browser({
               type="button"
               draggable
               className={ROW}
-              title={`Hear ${preset.name}, or drag it into the piano roll`}
+              title={`Hear ${preset.name}, or drag it onto the playlist or piano roll`}
               onDragStart={(e) => dragSound(e.dataTransfer, { kind: 'preset', id: preset.id })}
               onClick={() => onPreviewPreset(preset)}
             >
@@ -161,7 +161,7 @@ export function Browser({
               type="button"
               draggable
               className={ROW}
-              title={`Hear ${label}, or drag it into the piano roll`}
+              title={`Hear ${label}, or drag it onto the playlist or piano roll`}
               onDragStart={(e) => dragSound(e.dataTransfer, { kind: 'sample', url: sampleUrl, name: label })}
               onClick={() => onPreviewInstrument(id)}
             >

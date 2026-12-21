@@ -48,4 +48,4 @@ colours, so the look can be changed in one place.
 
 ## Not built yet
 
-Changing a drum's sound, imported sounds on the playlist, and in the mixer: level meters, master volume and per-drum mute.
+Changing a drum's sound, and in the mixer: level meters, master volume and per-drum mute.

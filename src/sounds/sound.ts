@@ -4,7 +4,6 @@ import {
   SYNTH_PRESETS,
   assetIdOf,
   createSamplerSettings,
-  samplesOf,
   type InstrumentConfig,
   type SynthPreset,
 } from '../engine';
@@ -38,12 +37,10 @@ export function withSound({ id, volume }: InstrumentConfig, sound: Sound): Instr
   return { ...createInstrument(id, preset), volume };
 }
 
-/** Whether it uses an imported sound that is no longer in the library. */
-export function isMissingSound(instrument: InstrumentConfig, assets: readonly AssetMetadata[]): boolean {
-  return samplesOf(instrument).some((sample) => {
-    const id = assetIdOf(sample);
-    return id !== null && !assets.some((a) => a.id === id);
-  });
+/** Whether a sample is an imported sound that is no longer in the library. */
+export function isMissingSample(sample: string, assets: readonly AssetMetadata[]): boolean {
+  const id = assetIdOf(sample);
+  return id !== null && !assets.some((a) => a.id === id);
 }
 
 const DRAG_TYPE = 'application/x-looproom-sound';

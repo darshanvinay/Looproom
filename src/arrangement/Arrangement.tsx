@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type DragEvent } from 'react';
 import { effectiveGain } from '../engine';
 import { STEPS_PER_BAR } from '../pianoRoll/pianoRollState';
-import type { ProjectAction, ProjectState } from '../project/projectState';
+import { lengthInSteps, trackSourceOf, type ProjectAction, type ProjectState } from '../project/projectState';
+import type { SoundDropStatus, SoundTarget } from '../project/useSoundDrop';
+import { isSoundDrag } from '../sounds/sound';
+import { isFileDrag, pointerX } from '../ui/pointer';
 import { FLAT } from '../ui/styles';
 import { MAX_TRACKS, SNAP_OPTIONS, canRemoveTrack, newClipId, newTrackId, type ArrangementAction, type ArrangementTrack } from './arrangementState';
-import { HEADER_WIDTH, RULER_HEIGHT, timelineBars, zoomStep } from './geometry';
+import { HEADER_WIDTH, RULER_HEIGHT, snapFloor, timelineBars, zoomStep } from './geometry';
 import { TimelineRuler } from './TimelineRuler';
 import { TrackHeader } from './TrackHeader';
+import type { LoadPeaks } from './RecordingPreview';
 import { NewTrackRow } from './NewTrackRow';
 import { TrackLane, type NewTrackDrop } from './TrackLane';
 import { useClipCommands } from './useClipCommands';
@@ -23,6 +27,12 @@ interface ArrangementProps {
   onOpenPattern: (patternId: string) => void;
   /** False while the user is working in another window, so Delete doesn't remove clips here too. */
   keysActive: boolean;
+  onDropSound: (target: SoundTarget, data: DataTransfer) => void;
+  /** Something that can be dropped here is being dragged. */
+  soundDragged: boolean;
+  /** How the last drop is going, if there is something to say. */
+  soundStatus: SoundDropStatus | null;
+  loadPeaks: LoadPeaks;
 }
 
 /** The playlist: tracks of clips on a timeline. Always on screen. */
@@ -34,8 +44,13 @@ export function Arrangement({
   onSeek,
   onOpenPattern,
   keysActive,
+  onDropSound,
+  soundDragged,
+  soundStatus,
+  loadPeaks,
 }: ArrangementProps) {
   const { arrangement: state, patterns, openPatternIds } = project;
+  const { bpm } = project.sequencer;
   const { tracks, clips, selectedIds, loop, cursor, snap, barWidth } = state;
   const dispatch = useCallback(
     (action: ArrangementAction) => dispatchProject({ type: 'arrangement', action }),
@@ -58,10 +73,10 @@ export function Arrangement({
 
   const addClip = (track: ArrangementTrack, patternId: string, start: number) => {
     const pattern = patternsById.get(patternId);
-    if (pattern?.source !== track.source) return;
+    if (!pattern || trackSourceOf(pattern) !== track.source) return;
     dispatch({
       type: 'addClip',
-      clip: { id: newClipId(), trackId: track.id, patternId, start, length: pattern.content.length },
+      clip: { id: newClipId(), trackId: track.id, patternId, start, length: lengthInSteps(pattern, bpm) },
     });
   };
 
@@ -74,11 +89,33 @@ export function Arrangement({
   /** The melody plays from `start` on a track of its own. */
   const dropOnNewTrack = (patternId: string, start: number) => {
     const pattern = patternsById.get(patternId);
-    if (pattern?.source !== 'melody' || tracks.length >= MAX_TRACKS) return;
+    if (!pattern || trackSourceOf(pattern) !== 'melody' || tracks.length >= MAX_TRACKS) return;
     dispatch({
       type: 'addClip',
-      clip: { id: newClipId(), trackId: addTrack(), patternId, start, length: pattern.content.length },
+      clip: { id: newClipId(), trackId: addTrack(), patternId, start, length: lengthInSteps(pattern, bpm) },
     });
+  };
+
+  // A sound held anywhere a track doesn't take it would go on a new track, so no part of the playlist ignores it.
+  const [newTrackSound, setNewTrackSound] = useState<number | null>(null);
+  const newTrackSoundAt = (e: DragEvent<HTMLDivElement>): number | null => {
+    if (e.defaultPrevented || tracks.length >= MAX_TRACKS || !(isSoundDrag(e.dataTransfer) || isFileDrag(e))) return null;
+    const x = pointerX(e) + e.currentTarget.scrollLeft - HEADER_WIDTH;
+    return snapFloor(Math.max(0, x) / stepWidth, snap);
+  };
+  const onDragOver = (e: DragEvent<HTMLDivElement>) => {
+    const start = newTrackSoundAt(e);
+    setNewTrackSound(start);
+    if (start === null) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    const start = newTrackSoundAt(e);
+    setNewTrackSound(null);
+    if (start === null) return;
+    e.preventDefault();
+    onDropSound({ kind: 'space', trackId: null, start }, e.dataTransfer);
   };
 
   useEffect(() => {
@@ -122,7 +159,19 @@ export function Arrangement({
   ];
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col" aria-label="Playlist">
+    <section className="relative flex min-h-0 flex-1 flex-col" aria-label="Playlist">
+      {(soundDragged || soundStatus) && (
+        <p
+          role={soundStatus?.failed ? 'alert' : 'status'}
+          className={`pointer-events-none absolute bottom-4 left-1/2 z-40 -translate-x-1/2 rounded border bg-lcd px-4 py-2.5 font-semibold whitespace-nowrap shadow-xl ${
+            soundStatus?.failed ? 'border-red-300 text-red-300' : 'border-accent'
+          }`}
+        >
+          {soundDragged
+            ? 'Drop on an empty spot to place the sound, or on a melody to play it with this sound'
+            : soundStatus?.text}
+        </p>
+      )}
       <div className="flex h-8 shrink-0 items-center gap-3 bg-bar px-2.5" role="toolbar" aria-label="Playlist tools">
         <h2 className="mr-1 font-semibold">Playlist</h2>
         <label className="flex items-center gap-1.5">
@@ -174,6 +223,11 @@ export function Arrangement({
       <div
         ref={scroller}
         data-testid="timeline"
+        onDragOver={onDragOver}
+        onDrop={onDrop}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setNewTrackSound(null);
+        }}
         className="relative min-h-0 flex-1 overflow-auto overscroll-x-contain bg-grid"
       >
         <div className="relative min-h-full" style={{ width: HEADER_WIDTH + width }}>
@@ -234,6 +288,9 @@ export function Arrangement({
                 }}
                 onOpenPattern={onOpenPattern}
                 onDropPattern={addClip}
+                onDropSound={onDropSound}
+                bpm={bpm}
+                loadPeaks={loadPeaks}
               />
             </div>
           ))}
@@ -246,12 +303,13 @@ export function Arrangement({
               width={width}
               onAddTrack={addTrack}
               onDropPattern={dropOnNewTrack}
+              soundStart={newTrackSound}
             />
           )}
 
           {clips.length === 0 && (
             <p className="sticky left-36 w-fit p-6 text-quiet">
-              Drag a pattern here from the browser, or double-click a track to place its pattern.
+              Drag a pattern or a sound here from the browser, or double-click a track to place its pattern.
             </p>
           )}
 

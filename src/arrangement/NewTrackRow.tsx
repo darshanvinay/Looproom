@@ -3,6 +3,7 @@ import { FOCUS } from '../ui/styles';
 import { HEADER_WIDTH, TRACK_HEIGHT, snapFloor } from './geometry';
 import { patternDragType } from './patternDrag';
 import type { NewTrackDrop } from './TrackLane';
+import { SoundDropMarker } from './SoundDropMarker';
 import { pointerX } from '../ui/pointer';
 
 interface NewTrackRowProps {
@@ -14,10 +15,12 @@ interface NewTrackRowProps {
   onAddTrack: () => void;
   /** A melody was dropped here from the browser. */
   onDropPattern: (patternId: string, start: number) => void;
+  /** Where a sound being dragged would start, on a new track. */
+  soundStart: number | null;
 }
 
 /** The space under the last track: drop a melody here to play it on a track of its own. */
-export function NewTrackRow({ drop, snap, stepWidth, width, onAddTrack, onDropPattern }: NewTrackRowProps) {
+export function NewTrackRow({ drop, snap, stepWidth, width, onAddTrack, onDropPattern, soundStart }: NewTrackRowProps) {
   const type = patternDragType('melody');
   const onDragOver = (e: DragEvent) => {
     if (!e.dataTransfer.types.includes(type)) return;
@@ -49,6 +52,7 @@ export function NewTrackRow({ drop, snap, stepWidth, width, onAddTrack, onDropPa
         onDragOver={onDragOver}
         onDrop={onDrop}
       >
+        {soundStart !== null && <SoundDropMarker start={soundStart} stepWidth={stepWidth} />}
         {drop && (
           <div
             data-testid="new-track-drop"

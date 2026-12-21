@@ -1,6 +1,6 @@
-import type { MelodySongClip, Pattern, Song, SongClip } from '../engine';
+import type { AudioSongClip, MelodySongClip, Pattern, Song, SongClip } from '../engine';
 import type { ArrangementState } from '../arrangement/arrangementState';
-import type { LibraryPattern } from './projectState';
+import { trackSourceOf, type LibraryPattern } from './projectState';
 
 /**
  * Turn the arrangement into what the engine plays: look up each clip's
@@ -17,13 +17,15 @@ export function buildSong(
       const mix = { id, muted, soloed, volume };
       const drums: SongClip<Pattern>[] = [];
       const melody: MelodySongClip[] = [];
-      for (const { trackId, patternId, start, length } of clips) {
+      const recordings: AudioSongClip[] = [];
+      for (const { id: clipId, trackId, patternId, start, length } of clips) {
         const pattern = byId.get(patternId);
-        if (trackId !== id || pattern?.source !== source) continue;
+        if (trackId !== id || !pattern || trackSourceOf(pattern) !== source) continue;
         if (pattern.source === 'drums') drums.push({ start, length, content: pattern.content });
+        else if (pattern.source === 'audio') recordings.push({ id: clipId, start, length, sample: pattern.content.sample });
         else melody.push({ start, length, content: pattern.content, instrument: pattern.instrument });
       }
-      return source === 'drums' ? { ...mix, source, clips: drums } : { ...mix, source, clips: melody };
+      return source === 'drums' ? { ...mix, source, clips: drums } : { ...mix, source, clips: melody, recordings };
     }),
   };
 }
