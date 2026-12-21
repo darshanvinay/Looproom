@@ -19,10 +19,12 @@ interface ImportedSoundsProps {
   onRemoved: (asset: AssetMetadata) => void;
   /** Names of the melodies that use a sound. */
   usersOf: (asset: AssetMetadata) => string[];
+  /** Names of the user's other projects that use a sound. */
+  otherProjectsUsing: (asset: AssetMetadata) => Promise<string[]>;
 }
 
 /** The user's own sounds: importing, finding, hearing, renaming and deleting them. */
-export function ImportedSounds({ assets, search, preview, onPreview, onRemoved, usersOf }: ImportedSoundsProps) {
+export function ImportedSounds({ assets, search, preview, onPreview, onRemoved, usersOf, otherProjectsUsing }: ImportedSoundsProps) {
   const { status, assets: all, progress, usage, error } = assets;
   const [category, setCategory] = useState<AssetCategory | 'all'>('all');
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -52,7 +54,13 @@ export function ImportedSounds({ assets, search, preview, onPreview, onRemoved, 
   };
   const remove = async (asset: AssetMetadata) => {
     const users = usersOf(asset);
-    const warning = users.length > 0 ? ` ${users.join(', ')} will go silent.` : '';
+    let warning = users.length > 0 ? ` ${users.join(', ')} will go silent.` : '';
+    try {
+      const projects = await otherProjectsUsing(asset);
+      if (projects.length > 0) warning += ` These other projects use it too: ${projects.join(', ')}.`;
+    } catch {
+      warning += ' Your other projects could not be checked, and may use it too.';
+    }
     const question = `Delete "${asset.name}" from your sounds?${warning} The original file on your computer is not touched.`;
     if (!window.confirm(question)) return;
     if (await assets.remove(asset.id)) onRemoved(asset);

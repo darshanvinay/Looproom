@@ -25,6 +25,8 @@ interface BrowserProps {
   silentPatternIds: ReadonlySet<string>;
   /** Names of the melodies that use a sound. */
   usersOf: (asset: AssetMetadata) => string[];
+  /** Names of the user's other projects that use a sound. */
+  otherProjectsUsing: (asset: AssetMetadata) => Promise<string[]>;
   assets: Assets;
   /** Rejects if the sound can't be loaded. */
   onPreviewAsset: (asset: AssetMetadata) => Promise<void>;
@@ -41,6 +43,7 @@ export function Browser({
   onPreviewPreset,
   silentPatternIds,
   usersOf,
+  otherProjectsUsing,
   assets,
   onPreviewAsset,
   onAssetRemoved,
@@ -174,6 +177,7 @@ export function Browser({
           search={search}
           preview={preview}
           usersOf={usersOf}
+          otherProjectsUsing={otherProjectsUsing}
           onPreview={(asset) => void previewAsset(asset)}
           onRemoved={onAssetRemoved}
         />

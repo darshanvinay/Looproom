@@ -71,14 +71,11 @@ export function serializeProject(project: ProjectState): string {
   return JSON.stringify(toDocument(project));
 }
 
-/** Same music, ignoring view settings such as zoom. */
-export function hasSameContent(a: ProjectState, b: ProjectState): boolean {
+/** The music alone as text, without view settings such as zoom. Equal texts mean the same music. */
+export function contentOf(project: ProjectState): string {
   // Reading a project back puts its fields in a fixed order, which makes the text comparable.
-  const content = (project: ProjectState) => {
-    const result = deserializeProject(serializeProject(project));
-    return JSON.stringify({ ...toDocument(result.ok ? result.project : project), view: null });
-  };
-  return content(a) === content(b);
+  const result = deserializeProject(serializeProject(project));
+  return JSON.stringify({ ...toDocument(result.ok ? result.project : project), view: null });
 }
 
 /** Never throws: anything that isn't a complete, valid project comes back as `ok: false`. */

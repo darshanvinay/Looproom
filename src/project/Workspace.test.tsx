@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { TRACK_HEIGHT } from '../arrangement/geometry';
+import { useState } from 'react';
 import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AssetLibrary } from '../assets/assetLibrary';
@@ -7,7 +8,7 @@ import { createMemoryAssetStore, wavFile } from '../assets/testing/memoryAssetSt
 import type { LoopRange, PlaybackMode, Song } from '../engine';
 import { CELL_WIDTH, topOfPitch } from '../pianoRoll/geometry';
 import { serializeProject } from './persistence/projectDocument';
-import { restoreProject } from './persistence/projectStorage';
+import { openLastProject, type OpenedProject } from './persistence/projectLibrary';
 import { createMemoryStore } from './persistence/testing/memoryStore';
 import { AUTOSAVE_DELAY_MS } from './persistence/useProjectPersistence';
 import { createInitialProject, projectReducer } from './projectState';
@@ -67,16 +68,22 @@ let assetStore: ReturnType<typeof createMemoryAssetStore>;
 /** Open the app on whatever is in the store, as a page load does. */
 async function open() {
   engine = createFakeEngine();
-  const restored = await restoreProject(store);
+  const first = await openLastProject(store);
   const assetLibrary = new AssetLibrary(assetStore, {});
-  render(
-    <Workspace
-      engine={engine as unknown as WorkspaceEngine}
-      store={store}
-      assetLibrary={assetLibrary}
-      restored={restored}
-    />,
-  );
+  function Host() {
+    const [[opened, visit], setOpened] = useState<[OpenedProject, number]>([first, 0]);
+    return (
+      <Workspace
+        key={visit}
+        engine={engine as unknown as WorkspaceEngine}
+        store={store}
+        assetLibrary={assetLibrary}
+        opened={opened}
+        onOpenProject={(next) => setOpened([next, visit + 1])}
+      />
+    );
+  }
+  render(<Host />);
   await act(async () => {}); // the list of imported sounds arrives
 }
 beforeEach(async () => {
@@ -465,6 +472,26 @@ describe('Workspace', () => {
   describe('persistence', () => {
     const setBpm = (bpm: number) => fireEvent.change(screen.getByRole('spinbutton'), { target: { value: String(bpm) } });
     const settle = () => act(async () => {});
+    /** What every project holds in a slot. */
+    const stored = (slot: string) => [...store.items].filter(([key]) => key.startsWith('looproom:projects:') && key.endsWith(`:${slot}`)).map(([, text]) => text);
+    const names = () => stored('info').map((text) => JSON.parse(text).name as string).sort();
+    const file = async (item: RegExp) => {
+      choose('File', item);
+      await settle();
+    };
+    const answer = async (name: string | RegExp) => {
+      click(name);
+      await settle();
+    };
+    const typeName = async (name: string) => {
+      fireEvent.change(screen.getByLabelText('Project name'), { target: { value: name } });
+      await answer('OK');
+    };
+    const saveNew = async (name: string) => {
+      await file(/^Save$/);
+      await typeName(name);
+    };
+    const dialog = () => screen.queryByRole('dialog');
     const kickIsOn = () => {
       if (!screen.queryByRole('button', { name: 'Kick step 1' })) click('Channel rack');
       return button('Kick step 1').getAttribute('aria-pressed');
@@ -512,77 +539,222 @@ describe('Workspace', () => {
       expect(screen.getByText('Autosave failed')).toBeTruthy();
       window.dispatchEvent(new Event('pagehide'));
       await settle();
-      expect(store.slots.get('autosave')).toContain('"bpm":90');
+      expect(stored('autosave')).toEqual([expect.stringContaining('"bpm":90')]);
       expect(screen.getByText('Changes autosaved')).toBeTruthy();
     });
 
-    it('goes back to the saved project on Load, once confirmed, and stops playback', async () => {
+    it('starts a clean project of its own, leaving the last one and its autosave alone', async () => {
+      setBpm(90);
+      click('Add Beat 1 to the playlist');
+      await saveNew('First');
+      setBpm(91);
+      click('Piano roll');
+      await act(async () => click('Play'));
+      await file(/^New project/);
+      screen.getByText('Save changes to "First"?');
+      await answer('Save');
+      expect(engine.isPlaying).toBe(false);
+      expect(engine.bpm).toBe(120);
+      expect(placed()).toEqual([]);
+      expect(screen.queryByTestId('note-grid')).toBeNull();
+      button('Project: Untitled project');
+
+      setBpm(140);
+      await refresh();
+      expect(engine.bpm).toBe(140);
+      expect(names()).toEqual(['First', 'Untitled project']);
+
+      await file(/^Open project/);
+      await answer(/^First/);
+      await answer("Don't save");
+      expect(engine.bpm).toBe(91);
+      expect(placed()).toEqual([[0, 16]]);
+    });
+
+    it('stays in a new project after a refresh, before anything is edited', async () => {
+      setBpm(90);
+      await saveNew('First');
+      await file(/^New project/);
+      expect(dialog()).toBeNull(); // nothing would be lost
+      await refresh();
+      expect(engine.bpm).toBe(120);
+      expect(names()).toEqual(['First']);
+    });
+
+    it('writes a change that is still waiting to the project it was made in', async () => {
+      vi.useFakeTimers();
+      await saveNew('First');
+      fireEvent.click(button('Zoom in')); // not a change to the music, so nothing is asked
+      await file(/^New project/);
+      await act(() => vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS * 2));
+      expect(names()).toEqual(['First']);
+      expect(stored('autosave')).toHaveLength(1);
+      expect(stored('autosave')[0]).toContain('"barWidth":128');
+    });
+
+    it('cancels leaving, also when the save it needs is cancelled', async () => {
+      setBpm(90);
+      await file(/^New project/);
+      await answer('Cancel');
+      expect(engine.bpm).toBe(90);
+      await file(/^New project/);
+      await answer('Save');
+      await answer('Cancel'); // the name
+      expect(dialog()).toBeNull();
+      expect(engine.bpm).toBe(90);
+    });
+
+    it('does not leave when saving fails', async () => {
+      setBpm(90);
+      await saveNew('First');
+      setBpm(95);
+      await file(/^New project/);
+      store.write.mockRejectedValueOnce(new Error('full'));
+      await answer('Save');
+      expect(screen.getByText(/^Could not save/)).toBeTruthy();
+      expect(engine.bpm).toBe(95);
+    });
+
+    it('asks for a name on the first save only, and marks unsaved changes', async () => {
+      vi.useFakeTimers();
+      setBpm(90);
+      await act(() => vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS));
+      button('Project: Untitled project, unsaved changes');
+      await saveNew('Song');
+      button('Project: Song');
+      expect(document.title).toBe('Song - Looproom');
+      expect(screen.getByText(/^Saved at/)).toBeTruthy();
+      setBpm(95);
+      await file(/^Save$/);
+      expect(dialog()).toBeNull();
+      expect(stored('saved')).toEqual([expect.stringContaining('"bpm":95')]);
+      expect(stored('autosave')).toEqual([]);
+    });
+
+    it('saves as a new project, and the first keeps its last save', async () => {
+      setBpm(90);
+      await saveNew('One');
+      setBpm(100);
+      await file(/^Save as/);
+      await typeName('Two');
+      button('Project: Two');
+      setBpm(110);
+      await file(/^Save$/);
+      await file(/^Open project/);
+      await answer(/^One/);
+      expect(engine.bpm).toBe(90);
+      await file(/^Open project/);
+      await answer(/^Two/);
+      expect(engine.bpm).toBe(110);
+    });
+
+    it('duplicates the project as it is, and the first keeps its unsaved changes', async () => {
+      setBpm(90);
+      await saveNew('One');
+      setBpm(100);
+      await file(/^Duplicate project/);
+      button('Project: One copy');
+      setBpm(110);
+      await file(/^Save$/);
+      await file(/^Open project/);
+      await answer(/^One(?! copy)/);
+      expect(engine.bpm).toBe(100);
+      await refresh();
+      expect(engine.bpm).toBe(100);
+    });
+
+    it('renames, also a project that is still empty', async () => {
+      await file(/^Rename project/);
+      await typeName('  Night drive ');
+      button('Project: Night drive');
+      await refresh();
+      button('Project: Night drive');
+      fireEvent.click(button('Project: Night drive'));
+      fireEvent.change(screen.getByLabelText('Project name'), { target: { value: '  ' } });
+      expect(button('OK')).toHaveProperty('disabled', true);
+      await answer('Cancel');
+      expect(names()).toEqual(['Night drive']);
+    });
+
+    it('keeps a recovery copy of discarded work', async () => {
+      setBpm(90);
+      await file(/^New project/);
+      await answer("Don't save");
+      expect(engine.bpm).toBe(120);
+      await file(/^Open project/);
+      screen.getByText(/Discarded without saving/);
+      await answer(/^Recover discarded changes/);
+      expect(engine.bpm).toBe(90);
+      expect(stored('recovery')).toEqual([]);
+    });
+
+    it('goes back to the last save once confirmed, and can undo that', async () => {
       const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
       setBpm(90);
-      choose('File', /^Save/);
-      await settle();
-      expect(screen.getByText(/^Saved at/)).toBeTruthy();
-      setBpm(140);
-      click('Channel rack');
-      click('Kick step 1');
-      choose('File', /^Load/);
-      await settle();
-      expect(confirm).toHaveBeenCalledTimes(1);
-      expect(engine.bpm).toBe(140);
-
-      confirm.mockReturnValue(true);
-      await act(async () => click('Play'));
-      choose('File', /^Load/);
-      await settle();
-      expect(engine.bpm).toBe(90);
-      expect(kickIsOn()).toBe('false');
-      expect(engine.isPlaying).toBe(false);
-      expect(button('Play')).toHaveProperty('disabled', false);
-    });
-
-    it('does not ask before loading when nothing would be lost', async () => {
-      const confirm = vi.spyOn(window, 'confirm');
-      click('Piano roll');
-      const grid = screen.getByTestId('note-grid');
-      fireEvent.pointerDown(grid, { button: 0, clientX: 2, clientY: topOfPitch(60) + 2 });
-      fireEvent.pointerUp(grid);
-      choose('File', /^Save/);
-      await settle();
-      choose('File', /^Load/);
-      await settle();
+      await saveNew('Song');
+      await file(/^Go back/);
       expect(confirm).not.toHaveBeenCalled();
-      expect(screen.getByText('Loaded your saved project')).toBeTruthy();
-    });
-
-    it('keeps the current song when there is nothing usable to load', async () => {
-      setBpm(90);
-      choose('File', /^Load/);
-      await settle();
-      expect(screen.getByText('There is no saved project yet.')).toBeTruthy();
-      vi.spyOn(console, 'warn').mockImplementation(() => {});
-      store.slots.set('saved', '{oops');
-      choose('File', /^Load/);
-      await settle();
-      expect(screen.getByText(/could not be read/)).toBeTruthy();
+      setBpm(140);
+      await file(/^Go back/);
+      expect(engine.bpm).toBe(140);
+      confirm.mockReturnValue(true);
+      await file(/^Go back/);
       expect(engine.bpm).toBe(90);
+      await refresh();
+      expect(engine.bpm).toBe(90);
+      await file(/^Open project/);
+      await answer(/^Recover discarded changes/);
+      expect(engine.bpm).toBe(140);
     });
 
-    it('reports a failed Save', async () => {
-      store.write.mockRejectedValueOnce(new Error('full'));
-      choose('File', /^Save/);
-      await settle();
-      expect(screen.getByText(/^Could not save/)).toBeTruthy();
-    });
-
-    it('opens the last manual save when the autosave is unreadable', async () => {
+    it('leaves the open project alone when the chosen one cannot be read', async () => {
       vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const project = projectReducer(createInitialProject(), { type: 'sequencer', action: { type: 'setBpm', bpm: 77 } });
+      await saveNew('Broken');
+      const key = [...store.items.keys()].find((k) => k.endsWith(':saved'))!;
+      await file(/^New project/);
+      setBpm(90);
+      store.items.set(key, '{oops');
+      await file(/^Open project/);
+      await answer(/^Broken/);
+      expect(dialog()).toBeNull();
+      expect(screen.getByText(/"Broken" could not be read/)).toBeTruthy();
+      expect(engine.bpm).toBe(90);
+      expect(store.items.get(key)).toBe('{oops');
+    });
+
+    it('keeps the keyboard inside a dialog', async () => {
+      click('Add Beat 1 to the playlist');
+      await file(/^New project/);
+      fireEvent.keyDown(document.body, { key: 'Delete' });
+      fireEvent.keyDown(button('Save'), { key: 'Delete' });
+      fireEvent.keyDown(document.body, { key: ' ', code: 'Space' });
+      expect(clipEls()).toHaveLength(1);
+      expect(engine.start).not.toHaveBeenCalled();
+      await act(async () => void fireEvent.keyDown(document.body, { key: 'Escape' }));
+      expect(dialog()).toBeNull();
+      expect(clipEls()[0]!.getAttribute('aria-pressed')).toBe('true'); // Escape only closed the dialog
+    });
+
+    it('asks before closing the page only while autosave is failing', async () => {
+      vi.useFakeTimers();
+      const closing = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+      setBpm(90);
+      await act(() => vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS));
+      expect(closing()).toBe(false);
+      store.write.mockRejectedValueOnce(new Error('full'));
+      setBpm(95);
+      await act(() => vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS));
+      expect(closing()).toBe(true);
+    });
+
+    it('imports the project from before there were several', async () => {
+      const at = (bpm: number) => serializeProject(projectReducer(createInitialProject(), { type: 'sequencer', action: { type: 'setBpm', bpm } }));
       cleanup();
-      store.slots.set('saved', serializeProject(project));
-      store.slots.set('autosave', 'garbage');
+      store = createMemoryStore({ autosave: at(77), saved: at(70) });
       await open();
+      button('Project: My project, unsaved changes');
       expect(engine.bpm).toBe(77);
-      expect(screen.getByText(/Opened your last saved project/)).toBeTruthy();
+      expect(store.items.get('looproom:project:autosave')).toBe(at(77));
     });
   });
 });
@@ -749,6 +921,7 @@ describe('Imported sounds', () => {
     click('Vocals');
     await act(async () => click('Delete Vox'));
     expect(confirm.mock.lastCall![0]).toMatch(/Melody 1 will go silent/);
+    expect(confirm.mock.lastCall![0]).not.toMatch(/other projects/);
     screen.getByText('no sound');
     fireEvent.click(screen.getByTitle(/^Click to edit Melody 1/));
     expect(screen.getByRole('alert').textContent).toMatch(/"Vox" is missing/);

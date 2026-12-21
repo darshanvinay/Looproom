@@ -19,9 +19,11 @@ import { Menu } from '../ui/Menu';
 import { FLAT } from '../ui/styles';
 import { Browser } from './Browser';
 import { EditorWindow } from './EditorWindow';
-import type { RestoredProject } from './persistence/projectStorage';
+import { projectsUsing, type OpenedProject } from './persistence/projectLibrary';
 import type { ProjectStore } from './persistence/projectStore';
+import { useOpenElsewhere } from './persistence/useOpenElsewhere';
 import { useProjectPersistence, type AutosaveStatus } from './persistence/useProjectPersistence';
+import { useProjectDialogs } from './ProjectDialogs';
 import {
   lengthInSteps,
   newPatternId,
@@ -29,7 +31,6 @@ import {
   samplesUsed,
   trackSourceOf,
   type LibraryPattern,
-  type ProjectState,
 } from './projectState';
 import { Toolbar, type EditorId } from './Toolbar';
 import { useProjectSync, type ProjectEngine } from './useProjectSync';
@@ -95,14 +96,14 @@ interface WorkspaceProps {
   /** The user's imported sounds. */
   assetLibrary: AssetLibrary;
   /** What to start with. Read once, on mount. */
-  restored: RestoredProject;
+  opened: OpenedProject;
+  /** Work on another project instead. Expects a fresh workspace for it, so nothing is left from this one. */
+  onOpenProject: (next: OpenedProject) => void;
 }
 
-/** Owns the project. The playlist is always there; one editor at a time opens under it. */
-export function Workspace({ engine, store, assetLibrary, restored }: WorkspaceProps) {
-  const [project, dispatch] = useReducer(projectReducer, restored.project);
-  // Remounts the windows after a load, so none keeps state from the previous project.
-  const [loadCount, setLoadCount] = useState(0);
+/** Owns the open project. The playlist is always there; one editor at a time opens under it. */
+export function Workspace({ engine, store, assetLibrary, opened, onOpenProject }: WorkspaceProps) {
+  const [project, dispatch] = useReducer(projectReducer, opened.project);
   useProjectSync(engine, project);
   const assets = useAssets(assetLibrary);
 
@@ -180,15 +181,14 @@ export function Workspace({ engine, store, assetLibrary, restored }: WorkspacePr
 
   // ── Saving and loading ─────────────────────────────────────────────
 
-  const replaceProject = useCallback(
-    (next: ProjectState) => {
-      stop();
-      dispatch({ type: 'replaceProject', project: next });
-      setLoadCount((n) => n + 1);
-    },
-    [stop],
-  );
-  const { save, load, notice, autosaveStatus } = useProjectPersistence(store, project, replaceProject, restored.notice);
+  const { dialog, ...dialogs } = useProjectDialogs();
+  const files = useProjectPersistence(store, opened, project, dialogs, (next) => {
+    stop();
+    onOpenProject(next);
+  });
+  const { info, notice, autosaveStatus } = files;
+  const openElsewhere = useOpenElsewhere(info.id);
+  useEffect(() => void (document.title = `${info.name} - Looproom`), [info.name]);
 
   // ── Windows ────────────────────────────────────────────────────────
 
@@ -257,8 +257,13 @@ export function Workspace({ engine, store, assetLibrary, restored }: WorkspacePr
       <Menu
         label="File"
         items={[
-          { label: 'Save', onSelect: () => void save() },
-          { label: 'Load', detail: 'last save', onSelect: () => void load() },
+          { label: 'New project', onSelect: () => void files.newProject() },
+          { label: 'Open project…', onSelect: () => void files.open() },
+          { label: 'Save', onSelect: () => void files.save() },
+          { label: 'Save as…', onSelect: () => void files.saveAs() },
+          { label: 'Rename project…', onSelect: () => void files.rename() },
+          { label: 'Duplicate project', onSelect: () => void files.duplicate() },
+          { label: 'Go back to last save', disabled: info.savedAt === null, onSelect: () => void files.revert() },
         ]}
       />
       <Menu
@@ -287,6 +292,9 @@ export function Workspace({ engine, store, assetLibrary, restored }: WorkspacePr
       <Toolbar
         engine={engine}
         menus={menus}
+        projectName={info.name}
+        unsaved={files.unsaved}
+        onRenameProject={() => void files.rename()}
         mode={mode}
         onModeChange={changeMode}
         playing={playing}
@@ -333,6 +341,7 @@ export function Workspace({ engine, store, assetLibrary, restored }: WorkspacePr
           usersOf={({ id }) =>
             patterns.filter((p) => samplesUsed(p).includes(assetUrl(id))).map((p) => p.name)
           }
+          otherProjectsUsing={({ id }) => projectsUsing(store, assetUrl(id), info.id)}
           assets={assets}
           onPreviewAsset={({ id }) => engine.previewSample(assetUrl(id))}
           onAssetRemoved={({ id }) => {
@@ -340,7 +349,7 @@ export function Workspace({ engine, store, assetLibrary, restored }: WorkspacePr
             engine.unloadSample(assetUrl(id));
           }}
         />
-        <main key={loadCount} className="flex min-w-0 flex-1 flex-col">
+        <main className="flex min-w-0 flex-1 flex-col">
           <div
             className={`min-h-0 flex-1 ${editor && expanded ? 'hidden' : 'flex'}`}
             onPointerDownCapture={() => setActivePane('playlist')}
@@ -426,12 +435,18 @@ export function Workspace({ engine, store, assetLibrary, restored }: WorkspacePr
       <footer className="flex h-[26px] shrink-0 items-center justify-between gap-4 bg-lcd px-2.5 text-[13px] whitespace-nowrap text-quiet">
         <span className="truncate">{HINTS[editor ?? 'playlist']}</span>
         <div className="flex gap-3">
+          {openElsewhere && (
+            <p role="alert" className="text-red-300">
+              This project is open in another tab. Edit it in one tab only, or changes may be lost.
+            </p>
+          )}
           <p aria-live="polite" className="text-ink">
             {notice}
           </p>
           <p className={autosaveStatus === 'failed' ? 'text-red-300' : ''}>{AUTOSAVE_LABELS[autosaveStatus]}</p>
         </div>
       </footer>
+      {dialog}
     </div>
   );
 }

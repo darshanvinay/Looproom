@@ -4,7 +4,7 @@ One screen, modelled on FL Studio: the playlist is always there, and one editor
 at a time opens under it.
 
 ```
-Toolbar      File/Edit/Help · PAT/SONG · Play · Stop · tempo · position ·
+Toolbar      File/Edit/Help · project name · PAT/SONG · Play · Stop · tempo · position ·
              metronome · current pattern ·············· window tabs
 Browser │ Playlist (Arrangement)
         ├──────────────────────────────────────────────
@@ -37,9 +37,10 @@ src/project/
   TempoField.tsx      BPM box
   Browser.tsx         Patterns and sounds; drag a pattern to its track
   ImportedSounds.tsx  The user's own sounds, see sound-library.md
+  ProjectDialogs.tsx  Questions the File menu asks, see persistence.md
   EditorWindow.tsx    Frame around an editor: title, tools, expand, close
 src/mixer/Mixer.tsx   Volume strips
-src/ui/               Knob, Menu, MuteLight, SoundPanel, icons, shared classes
+src/ui/               Knob, Menu, Dialog, MuteLight, SoundPanel, icons, shared classes
 src/index.css         The palette and fonts, as Tailwind theme tokens
 ```
 

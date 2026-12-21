@@ -67,9 +67,7 @@ export type ProjectAction =
   | { type: 'openPattern'; id: string }
   /** Add a pattern and open it: a copy of the open one, or an empty one of the same length. */
   | { type: 'addPattern'; id: string; source: TrackSource; copy: boolean }
-  | { type: 'addRecording'; id: string; name: string; content: Recording }
-  /** Swap in a whole project, e.g. one that was just loaded. */
-  | { type: 'replaceProject'; project: ProjectState };
+  | { type: 'addRecording'; id: string; name: string; content: Recording };
 
 const BASE_NAMES: Record<TrackSource, string> = { drums: 'Beat', melody: 'Melody' };
 
@@ -105,8 +103,6 @@ function openPattern(state: ProjectState, pattern: LibraryPattern): ProjectState
 
 export function projectReducer(state: ProjectState, action: ProjectAction): ProjectState {
   switch (action.type) {
-    case 'replaceProject':
-      return action.project;
     case 'sequencer': {
       const sequencer = sequencerReducer(state.sequencer, action.action);
       if (sequencer === state.sequencer) return state;

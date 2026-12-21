@@ -4,7 +4,7 @@ import type { AudioEngine, PlaybackMode } from '../engine';
 import { Icon, type IconName } from '../ui/Icon';
 import { isSoundDrag } from '../sounds/sound';
 import { isFileDrag } from '../ui/pointer';
-import { FOCUS, LCD, RAISED, RAISED_ON } from '../ui/styles';
+import { FLAT, FOCUS, LCD, RAISED, RAISED_ON } from '../ui/styles';
 import type { LibraryPattern } from './projectState';
 import { TempoField } from './TempoField';
 
@@ -21,6 +21,10 @@ interface ToolbarProps {
   engine: Pick<AudioEngine, 'playheadPosition'>;
   /** File, Edit and Help. */
   menus: ReactNode;
+  projectName: string;
+  /** There are changes since the last save. */
+  unsaved: boolean;
+  onRenameProject: () => void;
   mode: PlaybackMode;
   onModeChange: (mode: PlaybackMode) => void;
   playing: boolean;
@@ -69,6 +73,16 @@ export function Toolbar(props: ToolbarProps) {
       <div className="flex items-center gap-0.5">
         <h1 className="mr-2 text-lg font-bold">Looproom</h1>
         {props.menus}
+        <button
+          type="button"
+          aria-label={`Project: ${props.projectName}${props.unsaved ? ', unsaved changes' : ''}`}
+          title={`${props.projectName}${props.unsaved ? ' (unsaved changes)' : ''}. Click to rename.`}
+          onClick={props.onRenameProject}
+          className={`${FLAT} ${FOCUS} flex max-w-44 items-center gap-1.5 text-quiet`}
+        >
+          <span className="truncate">{props.projectName}</span>
+          {props.unsaved && <span className="size-1.5 shrink-0 rounded-full bg-accent" />}
+        </button>
       </div>
 
       <div className="flex items-center gap-1.5" role="group" aria-label="Transport">
