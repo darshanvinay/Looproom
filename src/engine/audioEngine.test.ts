@@ -149,4 +149,90 @@ describe('AudioEngine', () => {
     expect(context.gains.every((g) => !g.isConnected)).toBe(true);
     await expect(engine.start()).rejects.toThrow(/disposed/);
   });
+
+  describe('melody', () => {
+    const advance = (seconds: number) => {
+      const end = context.currentTime + seconds;
+      while (context.currentTime < end) {
+        context.currentTime += 0.025;
+        ticker.fire();
+      }
+    };
+
+    it('plays notes on the same clock as the drums', async () => {
+      await engine.loadInstrument('kick', '/kick.wav');
+      engine.setPattern({ length: 4, tracks: { kick: stepsFromString('x---') } });
+      engine.setMelody({
+        length: 8,
+        notes: [
+          { id: 'a', pitch: 60, start: 0, duration: 2, velocity: 100 },
+          { id: 'b', pitch: 67, start: 4.5, duration: 1, velocity: 100 },
+        ],
+      });
+      context.currentTime = 1;
+      await engine.start();
+      advance(2);
+      const t0 = 1 + START_DELAY_SECONDS;
+      const step = 0.125; // sixteenth at 120 BPM
+      // Kick every 4 steps; melody loops every 8.
+      expect(startTimes().slice(0, 3)).toEqual([t0, t0 + 4 * step, t0 + 8 * step]);
+      const notes = context.oscillators.map((o) => [(o.frequency.events[0] as { value: number }).value, o.startTime]);
+      expect(notes[0]![0]).toBeCloseTo(261.63, 1);
+      expect(notes[0]![1]).toBeCloseTo(t0, 12);
+      expect(notes[1]![1]).toBeCloseTo(t0 + 4.5 * step, 12);
+      expect(notes[2]![1]).toBeCloseTo(t0 + 8 * step, 12); // second loop, same beat as a kick
+      // Duration: note 'a' lasts 2 steps, so it releases at t0 + 0.25.
+      const ampOfFirst = context.gains.find((g) => g.gain.events.some((e) => e.type === 'ramp'))!;
+      expect(ampOfFirst.gain.events.at(-1)!.time).toBeCloseTo(t0 + 2 * step, 12);
+    });
+
+    it('uses the current tempo for note lengths', async () => {
+      engine.setBpm(60);
+      engine.setMelody({ length: 4, notes: [{ id: 'a', pitch: 60, start: 0, duration: 4, velocity: 100 }] });
+      await engine.start();
+      advance(0.2);
+      const osc = context.oscillators[0]!;
+      expect(osc.stopTime! - osc.startTime!).toBeGreaterThan(1); // 4 sixteenths at 60 BPM = 1 s
+    });
+
+    it('stop() silences scheduled notes', async () => {
+      engine.setMelody({ length: 1, notes: [{ id: 'a', pitch: 60, start: 0, duration: 1, velocity: 100 }] });
+      await engine.start();
+      advance(0.2);
+      engine.stop();
+      for (const osc of context.oscillators) expect(osc.stopTime).toBeLessThanOrEqual(context.currentTime + 0.02);
+      context.oscillators.forEach((o) => o.finish());
+      expect(context.oscillators.every((o) => !o.isConnected)).toBe(true);
+    });
+
+    it('previews a note immediately and unlocks audio', async () => {
+      context.currentTime = 3;
+      await engine.previewNote(72, 90);
+      expect(engine.contextState).toBe('running');
+      expect(context.oscillators[0]!.startTime).toBe(3);
+      expect(engine.isPlaying).toBe(false);
+    });
+
+    it('controls melody volume', () => {
+      engine.setMelodyVolume(0.4);
+      expect(engine.getMelodyVolume()).toBe(0.4);
+    });
+
+    it('reports a smooth, unwrapped playhead position', async () => {
+      engine.setPattern({ length: 4, tracks: {} });
+      context.currentTime = 1;
+      await engine.start();
+      expect(engine.playheadPosition).toBeNull();
+      const t0 = 1 + START_DELAY_SECONDS;
+      while (context.currentTime < t0 + 0.125 * 5) {
+        context.currentTime += 0.025;
+        ticker.fire();
+      }
+      context.currentTime = t0 + 0.125 * 5.5;
+      expect(engine.playheadPosition).toBeCloseTo(5.5, 9);
+      expect(engine.playheadStep).toBe(1); // drum view still wraps to its 4 steps
+      engine.stop();
+      expect(engine.playheadPosition).toBeNull();
+    });
+  });
 });

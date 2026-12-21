@@ -1,0 +1,389 @@
+import { useEffect, useLayoutEffect, useReducer, useRef, type PointerEvent } from 'react';
+import { isBlackKey, noteName, type Note } from '../engine';
+import {
+  CELL_WIDTH,
+  GRID_HEIGHT,
+  KEYBOARD_WIDTH,
+  PITCHES_TOP_DOWN,
+  ROW_HEIGHT,
+  RULER_HEIGHT,
+  STEPS_PER_BEAT,
+  VELOCITY_LANE_HEIGHT,
+  beatLabel,
+  pitchAtY,
+  positionLabel,
+  stepAtX,
+  topOfPitch,
+  velocityAtY,
+} from './geometry';
+import { Keyboard } from './Keyboard';
+import {
+  BAR_OPTIONS,
+  DEFAULT_VELOCITY,
+  STEPS_PER_BAR,
+  createInitialPianoRoll,
+  newNoteId,
+  pianoRollReducer,
+} from './pianoRollState';
+import { useMelodySync, usePlayheadLine, type PianoRollEngine } from './usePianoRollEngine';
+
+/** What the pointer is doing between pointerdown and pointerup. */
+type Drag =
+  | { kind: 'move'; id: string; downStep: number; originStart: number; lastPitch: number }
+  | { kind: 'resize'; id: string }
+  | { kind: 'create'; id: string; start: number; stretched: boolean }
+  | { kind: 'velocity'; id: string };
+
+/** Width of the grab zone at a note's right edge that resizes instead of moving. */
+const RESIZE_HANDLE_PX = 8;
+
+const relative = (e: PointerEvent<HTMLElement>) => {
+  const rect = e.currentTarget.getBoundingClientRect();
+  return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+};
+
+/** Keep receiving moves after the pointer leaves the element. Best-effort: throws for inactive pointers. */
+const capture = (e: PointerEvent<HTMLElement>) => {
+  try {
+    e.currentTarget.setPointerCapture(e.pointerId);
+  } catch {
+    // Synthetic events (tests) have no active pointer; dragging still works inside the element.
+  }
+};
+
+const noteColor = (velocity: number) => `rgba(167, 139, 250, ${0.35 + 0.65 * (velocity / 127)})`;
+
+export function PianoRoll({ engine }: { engine: PianoRollEngine }) {
+  const [state, dispatch] = useReducer(pianoRollReducer, undefined, () => createInitialPianoRoll());
+  const { clip, selectedId } = state;
+  useMelodySync(engine, state);
+
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const drag = useRef<Drag | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const playheadLine = useRef<HTMLDivElement>(null);
+  usePlayheadLine(engine, clip.length, playheadLine);
+
+  const gridWidth = clip.length * CELL_WIDTH;
+  const selected = clip.notes.find((n) => n.id === selectedId) ?? null;
+  const preview = (pitch: number, velocity = DEFAULT_VELOCITY) => void engine.previewNote(pitch, velocity);
+
+  // Open with C5..C2 in view rather than the top of the range.
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = topOfPitch(72);
+  }, []);
+
+  // Delete / Backspace removes the selected note, unless typing in a field.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      const id = stateRef.current.selectedId;
+      if (!id || (e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
+      e.preventDefault();
+      dispatch({ type: 'deleteNote', id });
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const endDrag = () => {
+    drag.current = null;
+  };
+
+  // ── Note grid ──────────────────────────────────────────────────────
+
+  const onGridPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const { x, y } = relative(e);
+    const { clip: current, defaultDuration } = stateRef.current;
+    const step = stepAtX(x, current.length);
+    const pitch = pitchAtY(y);
+    const noteEl = (e.target as HTMLElement).closest<HTMLElement>('[data-note-id]');
+    const note = noteEl ? current.notes.find((n) => n.id === noteEl.dataset.noteId) : undefined;
+
+    if (note) {
+      dispatch({ type: 'select', id: note.id });
+      const noteRight = (note.start + note.duration) * CELL_WIDTH;
+      drag.current =
+        noteRight - x <= RESIZE_HANDLE_PX
+          ? { kind: 'resize', id: note.id }
+          : { kind: 'move', id: note.id, downStep: step, originStart: note.start, lastPitch: note.pitch };
+      preview(note.pitch, note.velocity);
+    } else {
+      const id = newNoteId();
+      const start = Math.min(Math.floor(step), current.length - 1);
+      dispatch({
+        type: 'addNote',
+        note: { id, pitch, start, duration: defaultDuration, velocity: DEFAULT_VELOCITY },
+      });
+      drag.current = { kind: 'create', id, start, stretched: false };
+      preview(pitch);
+    }
+    capture(e);
+  };
+
+  const onGridPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    const { x, y } = relative(e);
+    const { clip: current } = stateRef.current;
+    const step = stepAtX(x, current.length);
+    switch (d.kind) {
+      case 'move': {
+        const pitch = pitchAtY(y);
+        dispatch({ type: 'moveNote', id: d.id, pitch, start: d.originStart + Math.round(step - d.downStep) });
+        if (pitch !== d.lastPitch) {
+          d.lastPitch = pitch;
+          const note = current.notes.find((n) => n.id === d.id);
+          preview(pitch, note?.velocity);
+        }
+        break;
+      }
+      case 'resize': {
+        const note = current.notes.find((n) => n.id === d.id);
+        if (note) dispatch({ type: 'resizeNote', id: d.id, duration: Math.round(step) - note.start });
+        break;
+      }
+      case 'create': {
+        // A plain click keeps the default length; dragging out of the first cell draws the length.
+        if (!d.stretched && Math.floor(step) === d.start) break;
+        d.stretched = true;
+        dispatch({ type: 'resizeNote', id: d.id, duration: Math.max(1, Math.ceil(step) - d.start) });
+        break;
+      }
+      case 'velocity':
+        break;
+    }
+  };
+
+  const deleteNote = (e: { preventDefault(): void; target: EventTarget }) => {
+    const noteEl = (e.target as HTMLElement).closest<HTMLElement>('[data-note-id]');
+    if (!noteEl) return;
+    e.preventDefault();
+    drag.current = null;
+    dispatch({ type: 'deleteNote', id: noteEl.dataset.noteId! });
+  };
+
+  // ── Velocity lane ──────────────────────────────────────────────────
+
+  const noteForLaneX = (x: number): Note | undefined => {
+    const { clip: current, selectedId: sel } = stateRef.current;
+    const step = stepAtX(x, current.length);
+    const covering = current.notes.filter((n) => step >= n.start && step < n.start + n.duration);
+    // Prefer the selected note, then the one that starts closest to the pointer.
+    return (
+      covering.find((n) => n.id === sel) ??
+      covering.sort((a, b) => Math.abs(step - a.start) - Math.abs(step - b.start))[0]
+    );
+  };
+
+  const onLanePointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const { x, y } = relative(e);
+    const note = noteForLaneX(x);
+    if (!note) return;
+    dispatch({ type: 'select', id: note.id });
+    dispatch({ type: 'setVelocity', id: note.id, velocity: velocityAtY(y) });
+    drag.current = { kind: 'velocity', id: note.id };
+    capture(e);
+  };
+
+  const onLanePointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (d?.kind !== 'velocity') return;
+    dispatch({ type: 'setVelocity', id: d.id, velocity: velocityAtY(relative(e).y) });
+  };
+
+  // ── Render ─────────────────────────────────────────────────────────
+
+  const beats = Array.from({ length: clip.length / STEPS_PER_BEAT }, (_, i) => i * STEPS_PER_BEAT);
+  const gridLines = {
+    backgroundImage: [
+      'linear-gradient(to right, rgba(255,255,255,0.28) 1px, transparent 1px)',
+      'linear-gradient(to right, rgba(255,255,255,0.12) 1px, transparent 1px)',
+      'linear-gradient(to right, rgba(255,255,255,0.05) 1px, transparent 1px)',
+    ].join(', '),
+    backgroundSize: `${CELL_WIDTH * STEPS_PER_BAR}px 100%, ${CELL_WIDTH * STEPS_PER_BEAT}px 100%, ${CELL_WIDTH}px 100%`,
+  };
+
+  return (
+    <section className="flex flex-col gap-3" aria-label="Piano roll">
+      <div className="flex flex-wrap items-center gap-4">
+        <h2 className="text-lg font-bold tracking-tight">Piano roll</h2>
+
+        <label className="flex items-center gap-2">
+          <span className="text-neutral-400">Length</span>
+          <select
+            value={clip.length / STEPS_PER_BAR}
+            onChange={(e) => dispatch({ type: 'setBars', bars: Number(e.target.value) })}
+            className="rounded-md bg-neutral-800 px-2 py-1.5"
+          >
+            {BAR_OPTIONS.map((bars) => (
+              <option key={bars} value={bars}>
+                {bars} {bars === 1 ? 'bar' : 'bars'}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="flex items-center gap-2">
+          <span className="text-neutral-400">Velocity</span>
+          <input
+            type="range"
+            min={1}
+            max={127}
+            step={1}
+            aria-label="Selected note velocity"
+            disabled={!selected}
+            value={selected?.velocity ?? DEFAULT_VELOCITY}
+            onChange={(e) => selected && dispatch({ type: 'setVelocity', id: selected.id, velocity: Number(e.target.value) })}
+            className="w-28 accent-violet-400 disabled:opacity-30"
+          />
+          <span className="w-7 tabular-nums text-neutral-400">{selected ? selected.velocity : '–'}</span>
+        </label>
+
+        <label className="flex items-center gap-2">
+          <span className="text-neutral-400">Volume</span>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            aria-label="Piano roll volume"
+            value={state.volume}
+            onChange={(e) => dispatch({ type: 'setVolume', volume: Number(e.target.value) })}
+            className="w-24 accent-violet-400"
+          />
+        </label>
+
+        <button
+          type="button"
+          onClick={() => dispatch({ type: 'clear' })}
+          className="ml-auto rounded-md px-3 py-2 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+        >
+          Clear notes
+        </button>
+      </div>
+
+      <div
+        ref={scroller}
+        className="relative max-h-[28rem] overflow-auto rounded-md border border-neutral-800 bg-neutral-950"
+      >
+        <div className="relative" style={{ width: KEYBOARD_WIDTH + gridWidth }}>
+          {/* Ruler */}
+          <div className="sticky top-0 z-30 flex bg-neutral-900" style={{ height: RULER_HEIGHT }}>
+            <div className="sticky left-0 z-10 shrink-0 bg-neutral-900" style={{ width: KEYBOARD_WIDTH }} />
+            <div className="relative border-b border-neutral-700" style={{ width: gridWidth, ...gridLines }}>
+              {beats.map((step) => (
+                <span
+                  key={step}
+                  className={`absolute top-1 pl-1 text-[10px] tabular-nums ${step % STEPS_PER_BAR === 0 ? 'font-bold text-neutral-200' : 'text-neutral-500'}`}
+                  style={{ left: step * CELL_WIDTH }}
+                >
+                  {beatLabel(step)}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {/* Keyboard + note grid */}
+          <div className="flex">
+            <Keyboard onPlay={(pitch) => preview(pitch)} />
+            <div
+              data-testid="note-grid"
+              className="relative cursor-crosshair touch-none select-none"
+              style={{ width: gridWidth, height: GRID_HEIGHT }}
+              onPointerDown={onGridPointerDown}
+              onPointerMove={onGridPointerMove}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
+              onDoubleClick={deleteNote}
+              onContextMenu={deleteNote}
+            >
+              {PITCHES_TOP_DOWN.map((pitch) => (
+                <div
+                  key={pitch}
+                  className={`${isBlackKey(pitch) ? 'bg-neutral-900' : 'bg-neutral-800/60'} ${pitch % 12 === 0 ? 'border-b border-neutral-600' : ''}`}
+                  style={{ height: ROW_HEIGHT }}
+                />
+              ))}
+              <div className="pointer-events-none absolute inset-0" style={gridLines} />
+
+              {clip.notes.map((note) => (
+                <div
+                  key={note.id}
+                  data-note-id={note.id}
+                  aria-label={`${noteName(note.pitch)} at ${positionLabel(note.start)}, ${note.duration} steps, velocity ${note.velocity}`}
+                  data-selected={note.id === selectedId || undefined}
+                  className={`absolute cursor-grab overflow-hidden rounded-sm border text-[10px] leading-none text-white active:cursor-grabbing ${
+                    note.id === selectedId ? 'border-white' : 'border-violet-900'
+                  }`}
+                  style={{
+                    left: note.start * CELL_WIDTH,
+                    top: topOfPitch(note.pitch),
+                    width: note.duration * CELL_WIDTH - 1,
+                    height: ROW_HEIGHT - 1,
+                    backgroundColor: noteColor(note.velocity),
+                  }}
+                >
+                  <span className="pointer-events-none absolute top-[3px] left-1">{noteName(note.pitch)}</span>
+                  <span
+                    className="absolute top-0 right-0 h-full cursor-ew-resize"
+                    style={{ width: RESIZE_HANDLE_PX }}
+                    aria-hidden
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Velocity lane */}
+          <div className="sticky bottom-0 z-30 flex border-t border-neutral-700 bg-neutral-900" style={{ height: VELOCITY_LANE_HEIGHT }}>
+            <div
+              className="sticky left-0 z-10 flex shrink-0 items-center justify-end bg-neutral-900 pr-2 text-[10px] text-neutral-500"
+              style={{ width: KEYBOARD_WIDTH }}
+            >
+              Velocity
+            </div>
+            <div
+              data-testid="velocity-lane"
+              className="relative cursor-ns-resize touch-none select-none"
+              style={{ width: gridWidth, ...gridLines }}
+              onPointerDown={onLanePointerDown}
+              onPointerMove={onLanePointerMove}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
+            >
+              {clip.notes.map((note) => (
+                <div
+                  key={note.id}
+                  className={`pointer-events-none absolute bottom-0 rounded-t-sm ${note.id === selectedId ? 'bg-white' : 'bg-violet-400'}`}
+                  style={{
+                    left: note.start * CELL_WIDTH + 2,
+                    width: Math.min(note.duration * CELL_WIDTH - 4, CELL_WIDTH - 8),
+                    height: (note.velocity / 127) * (VELOCITY_LANE_HEIGHT - 6),
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* Playhead line over the grid (sticky ruler, keyboard and lane sit above it), moved by usePlayheadLine. */}
+          <div
+            ref={playheadLine}
+            data-testid="piano-roll-playhead"
+            hidden
+            className="pointer-events-none absolute top-0 bottom-0 z-[15] w-0.5 bg-amber-300 shadow-[0_0_6px_rgba(252,211,77,0.8)]"
+            style={{ left: KEYBOARD_WIDTH }}
+          />
+        </div>
+      </div>
+
+      <p className="text-neutral-500">
+        Click or drag on the grid to draw a note · drag a note to move it · drag its right edge to resize · double-click,
+        right-click or Delete to remove · drag in the velocity lane to set loudness
+      </p>
+    </section>
+  );
+}

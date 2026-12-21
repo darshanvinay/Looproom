@@ -1,23 +1,26 @@
 import { AudioContextManager, type ContextState } from './audioContextManager';
 import { Instrument } from './instrument';
 import { Metronome } from './metronome';
+import { createEmptyClip, notesAtStep, type MelodyClip } from './melody';
 import { PlayheadTracker } from './playhead';
 import { instrumentsAtStep, type InstrumentId, type Pattern } from './pattern';
 import { SampleLibrary } from './sampleLibrary';
 import { LookaheadScheduler } from './scheduler';
+import { Synth } from './synth';
 import { createDefaultTicker, type Ticker } from './ticker';
-import { clampBpm } from './timing';
+import { clampBpm, secondsPerStep } from './timing';
 
 /**
  * The engine's public face. It wires the modules together and is the only
  * thing UI code should talk to:
  *
  *   Instrument voices ─┐
- *                      ├─> master GainNode -> context.destination
+ *   Synth voices ──────┼─> master GainNode -> context.destination
  *   Metronome clicks ──┘
  *
  *   Ticker ──tick──> LookaheadScheduler ──onStep(step, time)──> AudioEngine
  *                                          ├─ pattern says which instruments hit
+ *                                          ├─ melody clip says which notes start
  *                                          └─ metronome decides whether to click
  *
  * It holds no React state and imports nothing from React. UI code reads from
@@ -47,12 +50,14 @@ export class AudioEngine {
   private readonly context: AudioContext;
   private readonly master: GainNode;
   private readonly metronome: Metronome;
+  private readonly synth: Synth;
   private readonly scheduler: LookaheadScheduler;
   private readonly ticker: Ticker;
   private readonly instruments = new Map<InstrumentId, Instrument>();
   private readonly playhead = new PlayheadTracker();
 
   private pattern: Pattern = { length: 16, tracks: {} };
+  private melody: MelodyClip = createEmptyClip(16);
   private currentBpm: number;
   /** Incremented by stop(); lets an in-flight start() notice it was cancelled. */
   private transportGeneration = 0;
@@ -71,6 +76,7 @@ export class AudioEngine {
 
     this.samples = new SampleLibrary(this.context);
     this.metronome = new Metronome(this.context, this.master);
+    this.synth = new Synth(this.context, this.master);
 
     this.ticker = (options.createTicker ?? createDefaultTicker)();
     this.scheduler = new LookaheadScheduler({
@@ -154,6 +160,31 @@ export class AudioEngine {
     this.pattern = pattern;
   }
 
+  // ── Melody (piano roll) ─────────────────────────────────────────────
+
+  /**
+   * Replace the melody clip. Takes effect from the next scheduled step; notes
+   * already scheduled (at most ~100 ms ahead) still play.
+   */
+  setMelody(clip: MelodyClip): void {
+    this.melody = clip;
+  }
+
+  getMelodyVolume(): number {
+    return this.synth.getVolume();
+  }
+
+  setMelodyVolume(volume: number): void {
+    this.synth.setVolume(volume);
+  }
+
+  /** Play one note right now (e.g. clicking a piano key). Also unlocks audio. */
+  async previewNote(pitch: number, velocity = 100, durationSeconds = 0.25): Promise<void> {
+    this.assertNotDisposed();
+    await this.contextManager.resume();
+    this.synth.play(pitch, velocity, this.context.currentTime, durationSeconds);
+  }
+
   get bpm(): number {
     return this.currentBpm;
   }
@@ -191,6 +222,17 @@ export class AudioEngine {
   }
 
   /**
+   * Smooth playhead: the audible absolute step plus how far through it we are
+   * (e.g. 17.5 = halfway through step 17), or null when stopped / not yet
+   * sounding. Not wrapped: each view wraps it to its own loop length, so a
+   * 1-bar drum pattern and a 2-bar melody share one clock.
+   */
+  get playheadPosition(): number | null {
+    if (!this.isPlaying) return null;
+    return this.playhead.positionAt(this.context.currentTime, secondsPerStep(this.currentBpm, this.stepsPerBeat));
+  }
+
+  /**
    * Start playback from step 0. Call from a user gesture handler so the
    * AudioContext can be resumed under autoplay rules.
    */
@@ -210,6 +252,7 @@ export class AudioEngine {
     this.scheduler.stop();
     this.playhead.clear();
     for (const instrument of this.instruments.values()) instrument.stopAll();
+    this.synth.stopAll();
     this.metronome.stopAll();
   }
 
@@ -222,6 +265,7 @@ export class AudioEngine {
     for (const instrument of this.instruments.values()) instrument.dispose();
     this.instruments.clear();
     this.metronome.dispose();
+    this.synth.dispose();
     this.master.disconnect();
     this.samples.clear();
     await this.contextManager.close();
@@ -233,6 +277,13 @@ export class AudioEngine {
     this.playhead.record(step, time);
     for (const id of instrumentsAtStep(this.pattern, step)) {
       this.instruments.get(id)?.trigger(time);
+    }
+    const notes = notesAtStep(this.melody, step);
+    if (notes.length > 0) {
+      const stepSeconds = secondsPerStep(this.currentBpm, this.stepsPerBeat);
+      for (const { note, offset } of notes) {
+        this.synth.play(note.pitch, note.velocity, time + offset * stepSeconds, note.duration * stepSeconds);
+      }
     }
     this.metronome.onStep(step, time, this.stepsPerBeat);
   }
