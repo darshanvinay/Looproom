@@ -1,1 +1,56 @@
 @import "tailwindcss";
+@import "@fontsource/barlow/latin-400.css";
+@import "@fontsource/barlow/latin-600.css";
+@import "@fontsource/barlow/latin-700.css";
+@import "@fontsource/share-tech-mono/latin-400.css";
+
+/* The app's palette. Use these names in class names (bg-panel, text-quiet) instead of raw colours. */
+@theme {
+  --font-sans: "Barlow", ui-sans-serif, system-ui, sans-serif;
+  --font-lcd: "Share Tech Mono", ui-monospace, monospace;
+
+  --color-app: #262d32; /* behind everything */
+  --color-bar: #46515a; /* toolbar and window title bars */
+  --color-panel: #323b42; /* browser, editors */
+  --color-raised: #56636d; /* buttons */
+  --color-raised-hi: #65737d;
+  --color-grid: #2e383f; /* timeline and note grid */
+  --color-lcd: #171c1f; /* number displays, wells */
+  --color-edge: #1b2125; /* borders */
+
+  --color-ink: #e6ecef;
+  --color-quiet: #b4c0c7;
+  --color-on-accent: #14181b;
+
+  --color-accent: #ffa54d; /* active */
+  --color-go: #8fe05a; /* on, playing */
+  --color-solo: #f5ce55;
+
+  --color-drums: #e8925c;
+  --color-melody: #86c26b;
+}
+
+/* A vertical volume fader. Tailwind can't reach the thumb and track in every browser. */
+.fader {
+  appearance: none;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 28px;
+  background: linear-gradient(var(--color-lcd), var(--color-lcd)) center / 4px 100% no-repeat;
+  cursor: ns-resize;
+}
+.fader::-webkit-slider-thumb {
+  appearance: none;
+  width: 28px;
+  height: 30px;
+  border: 1px solid var(--color-edge);
+  border-radius: 4px;
+  background: linear-gradient(var(--color-accent), var(--color-accent)) center / 100% 2px no-repeat var(--color-raised-hi);
+}
+.fader::-moz-range-thumb {
+  width: 28px;
+  height: 30px;
+  border: 1px solid var(--color-edge);
+  border-radius: 4px;
+  background: linear-gradient(var(--color-accent), var(--color-accent)) center / 100% 2px no-repeat var(--color-raised-hi);
+}

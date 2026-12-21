@@ -13,6 +13,8 @@
     "generate:samples": "node scripts/generate-samples.mjs"
   },
   "dependencies": {
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/share-tech-mono": "^5.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

@@ -3,6 +3,7 @@ import type { LibraryPattern } from '../project/projectState';
 import type { ArrangementClip } from './arrangementState';
 import { RESIZE_HANDLE_PX, formatPosition } from './geometry';
 import { TRACK_STYLES } from './trackStyles';
+import { FOCUS } from '../ui/styles';
 
 interface ClipViewProps {
   clip: ArrangementClip;
@@ -10,11 +11,11 @@ interface ClipViewProps {
   selected: boolean;
   stepWidth: number;
   /** Enter on a focused clip. */
-  onSelect: (id: string) => void;
+  onOpen: (clip: ArrangementClip) => void;
 }
 
 /** One coloured clip. Pointer editing is handled by the lane it sits on. */
-export const ClipView = memo(function ClipView({ clip, pattern, selected, stepWidth, onSelect }: ClipViewProps) {
+export const ClipView = memo(function ClipView({ clip, pattern, selected, stepWidth, onOpen }: ClipViewProps) {
   const style = TRACK_STYLES[pattern.source];
   return (
     <div
@@ -24,19 +25,18 @@ export const ClipView = memo(function ClipView({ clip, pattern, selected, stepWi
       aria-pressed={selected}
       aria-label={`${pattern.name}, from ${formatPosition(clip.start)} to ${formatPosition(clip.start + clip.length)}`}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') onSelect(clip.id);
+        if (e.key === 'Enter') onOpen(clip);
       }}
       className={[
-        'absolute inset-y-1 cursor-grab touch-none overflow-hidden rounded-md select-none active:cursor-grabbing',
-        'outline-none focus-visible:ring-2 focus-visible:ring-amber-300',
-        style.clip,
-        selected ? 'z-10 shadow-lg ring-2 ring-white brightness-110' : 'ring-1 ring-black/50 ring-inset',
+        'absolute inset-y-px cursor-grab touch-none overflow-hidden rounded-[3px] border bg-[#3c4850] select-none active:cursor-grabbing',
+        FOCUS,
+        selected ? 'z-10 border-ink ring-1 ring-ink' : style.border,
       ].join(' ')}
       style={{ left: clip.start * stepWidth, width: clip.length * stepWidth - 1 }}
     >
-      <div className="truncate bg-black/25 px-2 py-0.5 text-[11px] leading-4 font-semibold text-white">{pattern.name}</div>
+      <div className={`truncate px-1.5 text-xs leading-4 font-semibold text-on-accent ${style.solid}`}>{pattern.name}</div>
       <ClipPreview pattern={pattern} length={clip.length} />
-      <span className="absolute inset-y-0 right-0 cursor-ew-resize bg-white/15" style={{ width: RESIZE_HANDLE_PX }} aria-hidden />
+      <span className="absolute inset-y-0 right-0 cursor-ew-resize hover:bg-white/20" style={{ width: RESIZE_HANDLE_PX }} aria-hidden />
     </div>
   );
 });
@@ -50,7 +50,7 @@ const ClipPreview = memo(function ClipPreview({ pattern, length }: { pattern: Li
     <svg
       viewBox={`0 0 ${length} ${rows}`}
       preserveAspectRatio="none"
-      className={`absolute inset-x-0 top-6 bottom-1.5 h-[calc(100%-1.875rem)] w-full ${TRACK_STYLES[pattern.source].ink}`}
+      className={`absolute inset-x-0 top-5 h-[calc(100%-1.5rem)] w-full ${TRACK_STYLES[pattern.source].marks}`}
       aria-hidden
     >
       {repeats.map((offset) => (

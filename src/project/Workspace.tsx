@@ -1,24 +1,26 @@
-import { useCallback, useReducer, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useReducer, useState, type MouseEvent } from 'react';
 import { Arrangement } from '../arrangement/Arrangement';
-import type { ArrangementEngine } from '../arrangement/useArrangementEngine';
-import type { AudioEngine } from '../engine';
-import { PianoRoll } from '../pianoRoll/PianoRoll';
+import { arrangementEnd, newClipId, type ArrangementAction } from '../arrangement/arrangementState';
+import { snapFloor } from '../arrangement/geometry';
+import { usePlaybackEnd, type ArrangementEngine } from '../arrangement/useArrangementEngine';
+import { useClipCommands } from '../arrangement/useClipCommands';
+import type { AudioEngine, PlaybackMode, TrackSource } from '../engine';
+import { Mixer } from '../mixer/Mixer';
+import { PianoRoll, PianoRollTools } from '../pianoRoll/PianoRoll';
 import type { PianoRollAction } from '../pianoRoll/pianoRollState';
 import { Sequencer } from '../sequencer/Sequencer';
 import type { SequencerAction } from '../sequencer/sequencerState';
-import { PatternPicker } from './PatternPicker';
+import { useSpaceBar, useTransport } from '../sequencer/useSequencerEngine';
+import { Menu } from '../ui/Menu';
+import { FLAT } from '../ui/styles';
+import { Browser } from './Browser';
+import { EditorWindow } from './EditorWindow';
 import type { RestoredProject } from './persistence/projectStorage';
 import type { ProjectStore } from './persistence/projectStore';
 import { useProjectPersistence, type AutosaveStatus } from './persistence/useProjectPersistence';
-import { projectReducer, type ProjectState } from './projectState';
+import { newPatternId, projectReducer, type LibraryPattern, type ProjectState } from './projectState';
+import { Toolbar, type EditorId } from './Toolbar';
 import { useProjectSync, type ProjectEngine } from './useProjectSync';
-
-type View = 'patterns' | 'arrangement';
-
-const VIEWS: readonly { id: View; label: string }[] = [
-  { id: 'patterns', label: 'Patterns' },
-  { id: 'arrangement', label: 'Arrangement' },
-];
 
 const AUTOSAVE_LABELS: Record<AutosaveStatus, string> = {
   saved: 'Changes autosaved',
@@ -26,9 +28,29 @@ const AUTOSAVE_LABELS: Record<AutosaveStatus, string> = {
   failed: 'Autosave failed',
 };
 
-const PROJECT_BUTTON = 'rounded-md bg-neutral-800 px-3 py-1.5 font-medium hover:bg-neutral-700';
+/** One line at the bottom of the screen about what the open window does. */
+const HINTS: Record<EditorId | 'playlist', string> = {
+  playlist: 'Click a clip to open it. Drag its middle to move it, or its right edge to change its length.',
+  pianoRoll: 'Click to draw a note. Drag a note to move it, or its right edge to change its length. Right-click deletes it.',
+  channelRack: 'Click a step to turn it on or off. Click a name to hear that sound.',
+  mixer: 'Drag a fader to set a level. Track levels, mute and solo are heard when SONG is on.',
+};
 
-export type WorkspaceEngine = ProjectEngine & ArrangementEngine & Pick<AudioEngine, 'setPlaybackMode'>;
+const SHORTCUTS: readonly [keys: string, action: string][] = [
+  ['Space', 'Play or stop'],
+  ['Shift-click', 'Select several clips or notes'],
+  ['Delete', 'Remove what is selected'],
+  ['⌘ or Ctrl + D', 'Duplicate clips'],
+  ['← →', 'Nudge clips'],
+  ['Escape', 'Deselect'],
+];
+
+const EDITOR_HEIGHTS: Record<EditorId, number> = { pianoRoll: 420, channelRack: 260, mixer: 360 };
+const EDITOR_FOR: Record<TrackSource, 'channelRack' | 'pianoRoll'> = { drums: 'channelRack', melody: 'pianoRoll' };
+
+export type WorkspaceEngine = ProjectEngine &
+  ArrangementEngine &
+  Pick<AudioEngine, 'setPlaybackMode' | 'setMetronomeEnabled'>;
 
 /**
  * Clicking a button with the mouse doesn't focus it, so Space keeps meaning
@@ -48,84 +70,285 @@ interface WorkspaceProps {
   restored: RestoredProject;
 }
 
-/** Owns the project and shows it as pattern editors or as an arrangement. */
+/** Owns the project. The playlist is always there; one editor at a time opens under it. */
 export function Workspace({ engine, store, restored }: WorkspaceProps) {
   const [project, dispatch] = useReducer(projectReducer, restored.project);
-  const [view, setView] = useState<View>('patterns');
-  // Remounts the views after a load, so none keeps state from the previous project.
+  // Remounts the windows after a load, so none keeps state from the previous project.
   const [loadCount, setLoadCount] = useState(0);
   useProjectSync(engine, project);
 
-  const replaceProject = useCallback(
-    (next: ProjectState) => {
-      engine.stop();
-      dispatch({ type: 'replaceProject', project: next });
-      setLoadCount((n) => n + 1);
-    },
-    [engine],
-  );
-  const { save, load, notice, autosaveStatus } = useProjectPersistence(store, project, replaceProject, restored.notice);
+  const [mode, setMode] = useState<PlaybackMode>('song');
+  const [editor, setEditor] = useState<EditorId | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  /** Which part of the screen was used last. Delete and Escape go there. */
+  const [activePane, setActivePane] = useState<'playlist' | 'editor'>('playlist');
+  const [currentSource, setCurrentSource] = useState<TrackSource>('drums');
+  const [metronome, setMetronome] = useState(false);
 
-  const showView = (next: View) => {
-    // Each view plays its own thing; changing the mode stops playback.
-    engine.setPlaybackMode(next === 'arrangement' ? 'song' : 'pattern');
-    setView(next);
-  };
+  const { arrangement, patterns, openPatternIds } = project;
+  const currentPatternId = openPatternIds[currentSource];
 
   const dispatchSequencer = useCallback((action: SequencerAction) => dispatch({ type: 'sequencer', action }), []);
   const dispatchPianoRoll = useCallback((action: PianoRollAction) => dispatch({ type: 'pianoRoll', action }), []);
+  const dispatchArrangement = useCallback((action: ArrangementAction) => dispatch({ type: 'arrangement', action }), []);
+  const clipCommands = useClipCommands(arrangement, dispatchArrangement);
+
+  // ── Playback ───────────────────────────────────────────────────────
+
+  const { playing, play, stop, refresh } = useTransport(engine);
+  usePlaybackEnd(engine, refresh);
+  useEffect(() => engine.setPlaybackMode(mode), [engine, mode]);
+  useEffect(() => engine.setMetronomeEnabled(metronome), [engine, metronome]);
+
+  const changeMode = (next: PlaybackMode) => {
+    if (next === mode) return;
+    stop();
+    setMode(next);
+  };
+  /** Opening or closing a window picks what Play plays, but never interrupts what is playing. */
+  const suggestMode = (next: PlaybackMode) => {
+    if (!playing) changeMode(next);
+  };
+
+  const { loop, cursor, clips } = arrangement;
+  const songEnd = arrangementEnd(clips);
+  const canPlay = mode === 'pattern' || songEnd > 0;
+  const playFrom = (step: number) => {
+    if (!canPlay) return;
+    if (mode === 'pattern') {
+      void play();
+      return;
+    }
+    let from = step;
+    if (loop.enabled && (from < loop.start || from >= loop.end)) from = loop.start;
+    else if (!loop.enabled && from >= songEnd) from = 0;
+    void play(from);
+  };
+  const seek = (step: number) => {
+    dispatchArrangement({ type: 'setCursor', step });
+    if (engine.isPlaying && mode === 'song') {
+      stop();
+      playFrom(step);
+    }
+  };
+  useSpaceBar(() => (engine.isPlaying ? stop() : playFrom(cursor)));
+
+  // ── Saving and loading ─────────────────────────────────────────────
+
+  const replaceProject = useCallback(
+    (next: ProjectState) => {
+      stop();
+      dispatch({ type: 'replaceProject', project: next });
+      setLoadCount((n) => n + 1);
+    },
+    [stop],
+  );
+  const { save, load, notice, autosaveStatus } = useProjectPersistence(store, project, replaceProject, restored.notice);
+
+  // ── Windows ────────────────────────────────────────────────────────
+
+  const showEditor = (id: EditorId) => {
+    setEditor(id);
+    if (id === 'mixer') return;
+    setCurrentSource(id === 'channelRack' ? 'drums' : 'melody');
+    suggestMode('pattern');
+  };
+  const closeEditor = () => {
+    setEditor(null);
+    setExpanded(false);
+    setActivePane('playlist');
+    suggestMode('song');
+  };
+  const openPattern = (id: string) => {
+    const pattern = patterns.find((p) => p.id === id);
+    if (!pattern) return;
+    dispatch({ type: 'openPattern', id });
+    showEditor(EDITOR_FOR[pattern.source]);
+  };
+  const addPattern = (source: TrackSource, copy: boolean) =>
+    dispatch({ type: 'addPattern', id: newPatternId(), source, copy });
+  const addClip = ({ id, source, content }: LibraryPattern) => {
+    const track = arrangement.tracks.find((t) => t.source === source);
+    if (!track) return;
+    const start = snapFloor(cursor, arrangement.snap);
+    dispatchArrangement({
+      type: 'addClip',
+      clip: { id: newClipId(), trackId: track.id, patternId: id, start, length: content.length },
+    });
+  };
+
+  const patternName = (source: TrackSource) => patterns.find((p) => p.id === openPatternIds[source])?.name ?? '';
+  const patternTools = (source: TrackSource) => (
+    <div className="flex">
+      <button type="button" className={FLAT} title="New empty pattern" onClick={() => addPattern(source, false)}>
+        New
+      </button>
+      <button type="button" className={FLAT} title="Copy this pattern" onClick={() => addPattern(source, true)}>
+        Duplicate
+      </button>
+    </div>
+  );
+  const windowProps = { expanded, onExpandedChange: setExpanded, onClose: closeEditor };
+  const { hasSelection } = clipCommands;
+
+  const menus = (
+    <>
+      <Menu
+        label="File"
+        items={[
+          { label: 'Save', onSelect: () => void save() },
+          { label: 'Load', detail: 'last save', onSelect: () => void load() },
+        ]}
+      />
+      <Menu
+        label="Edit"
+        items={[
+          { label: 'Duplicate clips', detail: '⌘/Ctrl D', disabled: !hasSelection, onSelect: clipCommands.duplicate },
+          { label: 'Delete clips', detail: 'Delete', disabled: !hasSelection, onSelect: clipCommands.remove },
+          { label: 'Loop selection', disabled: !hasSelection, onSelect: clipCommands.loopSelection },
+        ]}
+      />
+      <Menu label="Help">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-1.5 p-2.5 whitespace-nowrap">
+          {SHORTCUTS.map(([keys, action]) => (
+            <div key={keys} className="contents">
+              <dt className="text-quiet">{keys}</dt>
+              <dd>{action}</dd>
+            </div>
+          ))}
+        </dl>
+      </Menu>
+    </>
+  );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-6" onMouseDown={keepSpaceForTransport}>
-      <div className="flex flex-wrap items-center gap-3">
-        <nav className="flex gap-1 self-start rounded-lg bg-neutral-900 p-1" aria-label="View">
-          {VIEWS.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              aria-current={view === id ? 'page' : undefined}
-              onClick={() => showView(id)}
-              className={`rounded-md px-4 py-1.5 font-semibold ${view === id ? 'bg-neutral-700 text-white' : 'text-neutral-400 hover:text-neutral-200'}`}
+    <div className="flex min-h-0 flex-1 flex-col" onMouseDown={keepSpaceForTransport}>
+      <Toolbar
+        engine={engine}
+        menus={menus}
+        mode={mode}
+        onModeChange={changeMode}
+        playing={playing}
+        canPlay={canPlay}
+        onPlay={() => playFrom(cursor)}
+        onStop={stop}
+        bpm={project.sequencer.bpm}
+        onBpmChange={(bpm) => dispatchSequencer({ type: 'setBpm', bpm })}
+        restPosition={mode === 'song' ? cursor : 0}
+        metronome={metronome}
+        onMetronomeChange={setMetronome}
+        patterns={patterns}
+        currentPatternId={currentPatternId}
+        onOpenPattern={openPattern}
+        editor={editor}
+        onShowPlaylist={closeEditor}
+        onToggleEditor={(id) => {
+          if (id === editor) {
+            closeEditor();
+            return;
+          }
+          showEditor(id);
+          setActivePane('editor');
+        }}
+      />
+
+      <div className="flex min-h-0 flex-1">
+        <Browser
+          patterns={patterns}
+          currentPatternId={currentPatternId}
+          onOpenPattern={(id) => {
+            openPattern(id);
+            setActivePane('editor');
+          }}
+          onAddClip={addClip}
+          onPreviewInstrument={(id) => void engine.previewInstrument(id)}
+          onPreviewSynth={() => void engine.previewNote(60)}
+        />
+        <main key={loadCount} className="flex min-w-0 flex-1 flex-col">
+          <div
+            className={`min-h-0 flex-1 ${editor && expanded ? 'hidden' : 'flex'}`}
+            onPointerDownCapture={() => setActivePane('playlist')}
+            onFocusCapture={() => setActivePane('playlist')}
+          >
+            <Arrangement
+              engine={engine}
+              project={project}
+              dispatch={dispatch}
+              songMode={mode === 'song'}
+              onSeek={seek}
+              onOpenPattern={openPattern}
+              keysActive={activePane === 'playlist'}
+            />
+          </div>
+
+          {editor && (
+            <div
+              className="contents"
+              onPointerDownCapture={() => setActivePane('editor')}
+              onFocusCapture={() => setActivePane('editor')}
             >
-              {label}
-            </button>
-          ))}
-        </nav>
-        <div className="ml-auto flex items-center gap-2" role="group" aria-label="Project">
-          <p aria-live="polite" className="text-neutral-400">
-            {notice}
-          </p>
-          <p className={autosaveStatus === 'failed' ? 'text-red-300' : 'text-neutral-500'}>
-            {AUTOSAVE_LABELS[autosaveStatus]}
-          </p>
-          <button type="button" className={PROJECT_BUTTON} onClick={() => void save()}>
-            Save
-          </button>
-          <button type="button" className={PROJECT_BUTTON} onClick={() => void load()}>
-            Load
-          </button>
-        </div>
+              {editor === 'pianoRoll' && (
+                <EditorWindow
+                  title={`Piano roll: ${patternName('melody')}`}
+                  height={EDITOR_HEIGHTS.pianoRoll}
+                  tools={
+                    <>
+                      {patternTools('melody')}
+                      <PianoRollTools state={project.pianoRoll} dispatch={dispatchPianoRoll} />
+                    </>
+                  }
+                  {...windowProps}
+                >
+                  <PianoRoll
+                    engine={engine}
+                    state={project.pianoRoll}
+                    dispatch={dispatchPianoRoll}
+                    showPlayhead={mode === 'pattern'}
+                    keysActive={activePane === 'editor'}
+                  />
+                </EditorWindow>
+              )}
+              {editor === 'channelRack' && (
+                <EditorWindow
+                  title={`Channel rack: ${patternName('drums')}`}
+                  height={EDITOR_HEIGHTS.channelRack}
+                  tools={
+                    <>
+                      {patternTools('drums')}
+                      <button type="button" className={FLAT} onClick={() => dispatchSequencer({ type: 'clearPattern' })}>
+                        Clear steps
+                      </button>
+                    </>
+                  }
+                  {...windowProps}
+                >
+                  <Sequencer
+                    engine={engine}
+                    state={project.sequencer}
+                    dispatch={dispatchSequencer}
+                    playing={playing && mode === 'pattern'}
+                  />
+                </EditorWindow>
+              )}
+              {editor === 'mixer' && (
+                <EditorWindow title="Mixer" height={EDITOR_HEIGHTS.mixer} {...windowProps}>
+                  <Mixer project={project} dispatch={dispatch} />
+                </EditorWindow>
+              )}
+            </div>
+          )}
+        </main>
       </div>
 
-      {view === 'patterns' ? (
-        <div key={loadCount} className="mx-auto flex w-full max-w-5xl flex-col gap-6">
-          <PatternPicker source="drums" label="Drum pattern" project={project} dispatch={dispatch} />
-          <Sequencer engine={engine} state={project.sequencer} dispatch={dispatchSequencer} />
-          <PatternPicker source="melody" label="Melody" project={project} dispatch={dispatch} />
-          <PianoRoll engine={engine} state={project.pianoRoll} dispatch={dispatchPianoRoll} />
+      <footer className="flex h-[26px] shrink-0 items-center justify-between gap-4 bg-lcd px-2.5 text-[13px] whitespace-nowrap text-quiet">
+        <span className="truncate">{HINTS[editor ?? 'playlist']}</span>
+        <div className="flex gap-3">
+          <p aria-live="polite" className="text-ink">
+            {notice}
+          </p>
+          <p className={autosaveStatus === 'failed' ? 'text-red-300' : ''}>{AUTOSAVE_LABELS[autosaveStatus]}</p>
         </div>
-      ) : (
-        <Arrangement
-          key={loadCount}
-          engine={engine}
-          project={project}
-          dispatch={dispatch}
-          onEditPattern={(id) => {
-            dispatch({ type: 'openPattern', id });
-            showView('patterns');
-          }}
-        />
-      )}
+      </footer>
     </div>
   );
 }

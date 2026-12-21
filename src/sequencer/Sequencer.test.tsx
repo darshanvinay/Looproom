@@ -37,19 +37,22 @@ function createFakeEngine() {
 }
 
 /** Owns the state and engine sync, as the project does in the app. */
-function Harness({ engine }: { engine: SequencerEngine }) {
+function Harness({ engine, playing }: { engine: SequencerEngine; playing: boolean }) {
   const [state, dispatch] = useReducer(sequencerReducer, undefined, () =>
     createInitialState(INSTRUMENTS.map((i) => i.id), STEP_COUNT),
   );
   useEngineSync(engine, state);
-  return <Sequencer engine={engine} state={state} dispatch={dispatch} />;
+  return <Sequencer engine={engine} state={state} dispatch={dispatch} playing={playing} />;
 }
 
 let engine: ReturnType<typeof createFakeEngine>;
+let setPlaying: (playing: boolean) => void;
 
 beforeEach(() => {
   engine = createFakeEngine();
-  render(<Harness engine={engine as unknown as SequencerEngine} />);
+  const ui = (playing: boolean) => <Harness engine={engine as unknown as SequencerEngine} playing={playing} />;
+  const { rerender } = render(ui(false));
+  setPlaying = (playing) => rerender(ui(playing));
 });
 
 afterEach(cleanup);
@@ -64,9 +67,8 @@ describe('Sequencer', () => {
     }
   });
 
-  it('starts at 120 BPM with an empty pattern sent to the engine', () => {
+  it('starts with an empty pattern sent to the engine', () => {
     expect(engine.bpm).toBe(120);
-    expect(screen.getByRole('spinbutton')).toHaveProperty('value', '120');
     expect(Object.values(engine.pattern!.tracks).flat().some(Boolean)).toBe(false);
   });
 
@@ -80,56 +82,16 @@ describe('Sequencer', () => {
     expect(engine.pattern!.tracks.snare![4]).toBe(false);
   });
 
-  it('plays and stops through the engine', async () => {
-    const play = screen.getByRole('button', { name: /play/i });
-    const stop = screen.getByRole('button', { name: /stop/i });
-    expect(stop).toHaveProperty('disabled', true);
-
-    await act(async () => fireEvent.click(play));
-    expect(engine.start).toHaveBeenCalledTimes(1);
-    expect(play).toHaveProperty('disabled', true);
-    expect(stop).toHaveProperty('disabled', false);
-
-    fireEvent.click(stop);
-    expect(engine.stop).toHaveBeenCalledTimes(1);
-    expect(play).toHaveProperty('disabled', false);
-  });
-
-  it('stays stopped if Stop wins while Play is still starting', async () => {
-    engine.start.mockImplementationOnce(async () => {}); // start() resolved but cancelled
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: /play/i })));
-    expect(screen.getByRole('button', { name: /play/i })).toHaveProperty('disabled', false);
-  });
-
-  it('toggles playback with the space bar', async () => {
-    await act(async () => fireEvent.keyDown(document.body, { code: 'Space' }));
-    expect(engine.start).toHaveBeenCalled();
-    fireEvent.keyDown(document.body, { code: 'Space' });
-    expect(engine.stop).toHaveBeenCalled();
-  });
-
   it('highlights the step the engine reports as audible', async () => {
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: /play/i })));
     engine.playheadStep = 6;
+    setPlaying(true);
     await act(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     for (const label of ['Kick', 'Snare', 'Hi-hat', '808']) {
       expect(cell(label, 7).dataset.current).toBe('true');
       expect(cell(label, 6).dataset.current).toBeUndefined();
     }
-    fireEvent.click(screen.getByRole('button', { name: /stop/i }));
+    setPlaying(false);
     expect(document.querySelector('[data-current]')).toBeNull();
-  });
-
-  it('applies BPM changes, waiting for a complete value before clamping', () => {
-    const input = screen.getByRole('spinbutton');
-    fireEvent.change(input, { target: { value: '9' } }); // on the way to 95
-    expect(engine.bpm).toBe(120);
-    fireEvent.change(input, { target: { value: '95' } });
-    expect(engine.bpm).toBe(95);
-    fireEvent.change(input, { target: { value: '5000' } });
-    fireEvent.blur(input);
-    expect(engine.bpm).toBe(999);
-    expect(input).toHaveProperty('value', '999');
   });
 
   it('sets each instrument volume independently', () => {
@@ -145,10 +107,11 @@ describe('Sequencer', () => {
     expect(engine.start).not.toHaveBeenCalled();
   });
 
-  it('clears the pattern', () => {
-    fireEvent.click(cell('Kick', 1));
-    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
-    expect(cell('Kick', 1).getAttribute('aria-pressed')).toBe('false');
-    expect(Object.values(engine.pattern!.tracks).flat().some(Boolean)).toBe(false);
+  it('shows the sound of the drum whose name was clicked', () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Preview Snare' }));
+    const sound = within(screen.getByRole('group', { name: 'Sound' }));
+    expect(sound.getAllByText('Snare')).toHaveLength(2); // its name, and what it plays
+    fireEvent.change(sound.getByRole('slider'), { target: { value: '0.3' } });
+    expect(engine.volumes.snare).toBe(0.3);
   });
 });

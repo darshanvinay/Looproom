@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MelodyClip } from '../engine';
 import { CELL_WIDTH, ROW_HEIGHT, VELOCITY_LANE_HEIGHT, topOfPitch } from './geometry';
 import { useReducer } from 'react';
-import { PianoRoll } from './PianoRoll';
+import { PianoRoll, PianoRollTools } from './PianoRoll';
 import { createInitialPianoRoll, pianoRollReducer } from './pianoRollState';
 import { useMelodySync, type PianoRollEngine } from './usePianoRollEngine';
 
@@ -28,7 +28,12 @@ function createFakeEngine() {
 function Harness({ engine }: { engine: PianoRollEngine }) {
   const [state, dispatch] = useReducer(pianoRollReducer, undefined, () => createInitialPianoRoll());
   useMelodySync(engine, state);
-  return <PianoRoll engine={engine} state={state} dispatch={dispatch} />;
+  return (
+    <>
+      <PianoRollTools state={state} dispatch={dispatch} />
+      <PianoRoll engine={engine} state={state} dispatch={dispatch} />
+    </>
+  );
 }
 
 let engine: ReturnType<typeof createFakeEngine>;

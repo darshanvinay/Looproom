@@ -1,9 +1,10 @@
-import { useRef, type Dispatch, type MouseEvent, type PointerEvent } from 'react';
+import { useRef, type Dispatch, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
 import type { LibraryPattern } from '../project/projectState';
 import type { ArrangementAction, ArrangementClip, ArrangementState, ArrangementTrack } from './arrangementState';
 import { ClipView } from './ClipView';
 import { RESIZE_HANDLE_PX, TRACK_HEIGHT, snapFloor, snapRound } from './geometry';
-import { capturePointer, pointerX } from './pointer';
+import { patternDragType } from './patternDrag';
+import { capturePointer, pointerX } from '../ui/pointer';
 
 /** What the pointer is doing between pointerdown and pointerup. */
 type Drag =
@@ -30,7 +31,10 @@ interface TrackLaneProps {
   width: number;
   dispatch: Dispatch<ArrangementAction>;
   onAddClip: (track: ArrangementTrack, start: number) => void;
-  onEditPattern: (patternId: string) => void;
+  /** A clip was clicked, not dragged. */
+  onOpenPattern: (patternId: string) => void;
+  /** A pattern was dropped here from the browser. */
+  onDropPattern: (track: ArrangementTrack, patternId: string, start: number) => void;
 }
 
 export function TrackLane({
@@ -42,7 +46,8 @@ export function TrackLane({
   width,
   dispatch,
   onAddClip,
-  onEditPattern,
+  onOpenPattern,
+  onDropPattern,
 }: TrackLaneProps) {
   const drag = useRef<Drag | null>(null);
   const { snap, selectedIds } = state;
@@ -52,6 +57,12 @@ export function TrackLane({
   const clipAtX = (x: number) => {
     const step = x / stepWidth;
     return clips.find((c) => step >= c.start && step < c.start + c.length);
+  };
+
+  /** Select just this clip, even out of a group, and show its pattern. */
+  const open = (clip: ArrangementClip) => {
+    dispatch({ type: 'select', id: clip.id });
+    onOpenPattern(clip.patternId);
   };
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -104,28 +115,40 @@ export function TrackLane({
 
   const onPointerUp = () => {
     const d = drag.current;
-    // A plain click on one clip of a group selects just that clip.
-    if (d?.kind === 'move' && !d.moved && d.origins.length > 1) dispatch({ type: 'select', id: d.grabbed.id });
     drag.current = null;
+    if (d?.kind === 'move' && !d.moved) open(d.grabbed);
   };
 
   const onDoubleClick = (e: MouseEvent<HTMLDivElement>) => {
     const x = pointerX(e);
-    const clip = clipAtX(x);
-    if (clip) onEditPattern(clip.patternId);
-    else onAddClip(track, snapFloor(x / stepWidth, snap));
+    if (!clipAtX(x)) onAddClip(track, snapFloor(x / stepWidth, snap));
+  };
+
+  const onDragOver = (e: DragEvent<HTMLDivElement>) => {
+    // Only patterns this track can play; anything else keeps the "no drop" cursor.
+    if (!e.dataTransfer.types.includes(patternDragType(track.source))) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    const patternId = e.dataTransfer.getData(patternDragType(track.source));
+    if (!patternId) return;
+    e.preventDefault();
+    onDropPattern(track, patternId, snapFloor(pointerX(e) / stepWidth, snap));
   };
 
   return (
     <div
       data-testid={`lane-${track.id}`}
-      className={`relative border-b border-neutral-800 transition-opacity ${audible ? '' : 'opacity-40'}`}
+      className={`relative border-b border-edge transition-opacity ${audible ? '' : 'opacity-40'}`}
       style={{ width, height: TRACK_HEIGHT }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       onDoubleClick={onDoubleClick}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
     >
       {clips.map((clip) => {
         const pattern = patterns.get(clip.patternId);
@@ -137,7 +160,7 @@ export function TrackLane({
               pattern={pattern}
               selected={selectedIds.includes(clip.id)}
               stepWidth={stepWidth}
-              onSelect={(id) => dispatch({ type: 'select', id })}
+              onOpen={open}
             />
           )
         );

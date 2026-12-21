@@ -1,42 +1,37 @@
-import type { Dispatch } from 'react';
+import { useState, type Dispatch } from 'react';
+import { SoundPanel } from '../ui/SoundPanel';
 import { INSTRUMENTS } from './instruments';
 import type { SequencerAction, SequencerState } from './sequencerState';
 import { TrackRow } from './TrackRow';
-import { Transport } from './Transport';
-import { usePlayhead, useSpaceBar, useTransport, type SequencerEngine } from './useSequencerEngine';
-
-const ACCENTS: Record<string, string> = {
-  kick: 'bg-orange-500 hover:bg-orange-400',
-  snare: 'bg-sky-500 hover:bg-sky-400',
-  hat: 'bg-lime-400 hover:bg-lime-300',
-  bass: 'bg-fuchsia-500 hover:bg-fuchsia-400',
-};
+import { usePlayhead, type SequencerEngine } from './useSequencerEngine';
 
 interface SequencerProps {
   engine: SequencerEngine;
   /** Owned by the project, which also keeps the engine in sync with it (useProjectSync). */
   state: SequencerState;
   dispatch: Dispatch<SequencerAction>;
+  /** Whether this pattern is what's playing, so the steps can follow along. */
+  playing: boolean;
 }
 
-export function Sequencer({ engine, state, dispatch }: SequencerProps) {
-  const { playing, play, stop, toggle } = useTransport(engine);
+/** The channel rack: one row of steps per drum, and the selected drum's sound. */
+export function Sequencer({ engine, state, dispatch, playing }: SequencerProps) {
   const playheadStep = usePlayhead(engine, playing);
-
-  useSpaceBar(toggle);
+  const [selectedId, setSelectedId] = useState(INSTRUMENTS[0]!.id);
+  const selected = INSTRUMENTS.find((i) => i.id === selectedId)!;
+  const setVolume = (instrument: string, volume: number) => dispatch({ type: 'setVolume', instrument, volume });
 
   return (
-    <section className="flex flex-col gap-6">
-      <Transport
-        playing={playing}
-        bpm={state.bpm}
-        onPlay={() => void play()}
-        onStop={stop}
-        onBpmChange={(bpm) => dispatch({ type: 'setBpm', bpm })}
-        onClear={() => dispatch({ type: 'clearPattern' })}
+    <section className="flex min-h-0 flex-1" aria-label="Steps">
+      <SoundPanel
+        name={selected.label}
+        colorClass="bg-drums"
+        sound={selected.label}
+        volumeLabel="Selected sound volume"
+        volume={state.volumes[selected.id] ?? 0}
+        onVolumeChange={(volume) => setVolume(selected.id, volume)}
       />
-
-      <div className="flex flex-col gap-2">
+      <div className="flex min-w-0 flex-1 flex-col gap-2 overflow-auto p-4">
         {INSTRUMENTS.map((instrument) => (
           <TrackRow
             key={instrument.id}
@@ -44,10 +39,13 @@ export function Sequencer({ engine, state, dispatch }: SequencerProps) {
             steps={state.pattern.tracks[instrument.id] ?? []}
             volume={state.volumes[instrument.id] ?? 0}
             playheadStep={playheadStep}
-            accentClass={ACCENTS[instrument.id] ?? 'bg-neutral-300'}
+            selected={instrument.id === selectedId}
             onToggle={(step) => dispatch({ type: 'toggleStep', instrument: instrument.id, step })}
-            onVolumeChange={(volume) => dispatch({ type: 'setVolume', instrument: instrument.id, volume })}
-            onPreview={() => void engine.previewInstrument(instrument.id)}
+            onVolumeChange={(volume) => setVolume(instrument.id, volume)}
+            onSelect={() => {
+              setSelectedId(instrument.id);
+              void engine.previewInstrument(instrument.id);
+            }}
           />
         ))}
       </div>

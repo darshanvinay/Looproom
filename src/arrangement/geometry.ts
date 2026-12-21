@@ -2,10 +2,10 @@ import { STEPS_PER_BAR } from '../pianoRoll/pianoRollState';
 import { ZOOM_LEVELS, arrangementEnd, type ArrangementState } from './arrangementState';
 
 /** Pixel layout of the timeline. Pure functions so drag math is testable. */
-export const HEADER_WIDTH = 224;
+export const HEADER_WIDTH = 140;
 export const LOOP_LANE_HEIGHT = 18;
-export const RULER_HEIGHT = 46; // loop lane + bar numbers
-export const TRACK_HEIGHT = 96;
+export const RULER_HEIGHT = 42; // loop lane + bar numbers
+export const TRACK_HEIGHT = 58;
 /** Grab zone at an edge that resizes instead of moving. */
 export const RESIZE_HANDLE_PX = 8;
 

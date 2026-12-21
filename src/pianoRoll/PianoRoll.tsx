@@ -16,6 +16,8 @@ import {
   topOfPitch,
   velocityAtY,
 } from './geometry';
+import { SoundPanel } from '../ui/SoundPanel';
+import { FLAT } from '../ui/styles';
 import { Keyboard } from './Keyboard';
 import {
   BAR_OPTIONS,
@@ -62,16 +64,23 @@ const capture = (e: PointerEvent<HTMLElement>) => {
   }
 };
 
-const noteColor = (velocity: number) => `rgba(167, 139, 250, ${0.35 + 0.65 * (velocity / 127)})`;
+const noteColor = (velocity: number) =>
+  `color-mix(in srgb, var(--color-melody) ${Math.round(45 + 55 * (velocity / 127))}%, var(--color-grid))`;
+/** Soft notes are dark, so their names need light text. */
+const noteInk = (velocity: number) => (velocity < 56 ? 'text-ink' : 'text-on-accent');
 
 interface PianoRollProps {
   engine: PianoRollEngine;
   /** Owned by the project, which also keeps the engine in sync with it (useProjectSync). */
   state: PianoRollState;
   dispatch: Dispatch<PianoRollAction>;
+  /** Whether this pattern is what's playing, so the playhead can follow along. */
+  showPlayhead?: boolean;
+  /** False while the user is working in another window, so Delete doesn't remove notes here too. */
+  keysActive?: boolean;
 }
 
-export function PianoRoll({ engine, state, dispatch }: PianoRollProps) {
+export function PianoRoll({ engine, state, dispatch, showPlayhead = true, keysActive = true }: PianoRollProps) {
   const { clip, selectedIds } = state;
 
   const stateRef = useRef(state);
@@ -79,13 +88,10 @@ export function PianoRoll({ engine, state, dispatch }: PianoRollProps) {
   const drag = useRef<Drag | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const playheadLine = useRef<HTMLDivElement>(null);
-  usePlayheadLine(engine, clip.length, playheadLine);
+  usePlayheadLine(engine, clip.length, showPlayhead, playheadLine);
 
   const gridWidth = clip.length * CELL_WIDTH;
   const selectedSet = new Set(selectedIds);
-  const selectedNotes = clip.notes.filter((n) => selectedSet.has(n.id));
-  // The velocity slider shows the most recently selected note and sets all selected notes.
-  const primary = clip.notes.find((n) => n.id === selectedIds.at(-1)) ?? null;
   const preview = (pitch: number, velocity = DEFAULT_VELOCITY) => void engine.previewNote(pitch, velocity);
 
   // Open with C5..C2 in view rather than the top of the range.
@@ -95,6 +101,7 @@ export function PianoRoll({ engine, state, dispatch }: PianoRollProps) {
 
   // Delete / Backspace removes the selected notes, Escape deselects; not while typing in a field.
   useEffect(() => {
+    if (!keysActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const ids = stateRef.current.selectedIds;
       if (ids.length === 0 || (e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
@@ -107,7 +114,7 @@ export function PianoRoll({ engine, state, dispatch }: PianoRollProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [dispatch]);
+  }, [dispatch, keysActive]);
 
   const endDrag = () => {
     const d = drag.current;
@@ -253,80 +260,28 @@ export function PianoRoll({ engine, state, dispatch }: PianoRollProps) {
   };
 
   return (
-    <section className="flex flex-col gap-3" aria-label="Piano roll">
-      <div className="flex flex-wrap items-center gap-4">
-        <h2 className="text-lg font-bold tracking-tight">Piano roll</h2>
-
-        <label className="flex items-center gap-2">
-          <span className="text-neutral-400">Length</span>
-          <select
-            value={clip.length / STEPS_PER_BAR}
-            onChange={(e) => dispatch({ type: 'setBars', bars: Number(e.target.value) })}
-            className="rounded-md bg-neutral-800 px-2 py-1.5"
-          >
-            {BAR_OPTIONS.map((bars) => (
-              <option key={bars} value={bars}>
-                {bars} {bars === 1 ? 'bar' : 'bars'}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="flex items-center gap-2">
-          <span className="text-neutral-400">Velocity</span>
-          <input
-            type="range"
-            min={1}
-            max={127}
-            step={1}
-            aria-label="Selected note velocity"
-            disabled={!primary}
-            value={primary?.velocity ?? DEFAULT_VELOCITY}
-            onChange={(e) => dispatch({ type: 'setVelocities', ids: selectedIds, velocity: Number(e.target.value) })}
-            className="w-28 accent-violet-400 disabled:opacity-30"
-          />
-          <span className="w-7 tabular-nums text-neutral-400">{primary ? primary.velocity : '–'}</span>
-          {selectedNotes.length > 1 && (
-            <span className="text-violet-300">{selectedNotes.length} notes selected</span>
-          )}
-        </label>
-
-        <label className="flex items-center gap-2">
-          <span className="text-neutral-400">Volume</span>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.01}
-            aria-label="Piano roll volume"
-            value={state.volume}
-            onChange={(e) => dispatch({ type: 'setVolume', volume: Number(e.target.value) })}
-            className="w-24 accent-violet-400"
-          />
-        </label>
-
-        <button
-          type="button"
-          onClick={() => dispatch({ type: 'clear' })}
-          className="ml-auto rounded-md px-3 py-2 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
-        >
-          Clear notes
-        </button>
-      </div>
-
+    <section className="flex min-h-0 flex-1" aria-label="Notes">
+      <SoundPanel
+        name="Melody"
+        colorClass="bg-melody"
+        sound="Synth"
+        volumeLabel="Piano roll volume"
+        volume={state.volume}
+        onVolumeChange={(volume) => dispatch({ type: 'setVolume', volume })}
+      />
       <div
         ref={scroller}
-        className="relative max-h-[28rem] overflow-auto rounded-md border border-neutral-800 bg-neutral-950"
+        className="relative min-w-0 flex-1 overflow-auto bg-app"
       >
         <div className="relative" style={{ width: KEYBOARD_WIDTH + gridWidth }}>
           {/* Ruler */}
-          <div className="sticky top-0 z-30 flex bg-neutral-900" style={{ height: RULER_HEIGHT }}>
-            <div className="sticky left-0 z-10 shrink-0 bg-neutral-900" style={{ width: KEYBOARD_WIDTH }} />
-            <div className="relative border-b border-neutral-700" style={{ width: gridWidth, ...gridLines }}>
+          <div className="sticky top-0 z-30 flex bg-lcd" style={{ height: RULER_HEIGHT }}>
+            <div className="sticky left-0 z-10 shrink-0 bg-lcd" style={{ width: KEYBOARD_WIDTH }} />
+            <div className="relative border-b border-edge" style={{ width: gridWidth, ...gridLines }}>
               {beats.map((step) => (
                 <span
                   key={step}
-                  className={`absolute top-1 pl-1 text-[10px] tabular-nums ${step % STEPS_PER_BAR === 0 ? 'font-bold text-neutral-200' : 'text-neutral-500'}`}
+                  className={`absolute top-1 pl-1 font-lcd text-[13px] leading-none ${step % STEPS_PER_BAR === 0 ? 'text-ink' : 'text-quiet'}`}
                   style={{ left: step * CELL_WIDTH }}
                 >
                   {beatLabel(step)}
@@ -352,7 +307,7 @@ export function PianoRoll({ engine, state, dispatch }: PianoRollProps) {
               {PITCHES_TOP_DOWN.map((pitch) => (
                 <div
                   key={pitch}
-                  className={`${isBlackKey(pitch) ? 'bg-neutral-900' : 'bg-neutral-800/60'} ${pitch % 12 === 0 ? 'border-b border-neutral-600' : ''}`}
+                  className={`${isBlackKey(pitch) ? 'bg-[#2b353c]' : 'bg-[#36434b]'} ${pitch % 12 === 0 ? 'border-b border-raised' : ''}`}
                   style={{ height: ROW_HEIGHT }}
                 />
               ))}
@@ -364,8 +319,8 @@ export function PianoRoll({ engine, state, dispatch }: PianoRollProps) {
                   data-note-id={note.id}
                   aria-label={`${noteName(note.pitch)} at ${positionLabel(note.start)}, ${note.duration} steps, velocity ${note.velocity}`}
                   data-selected={selectedSet.has(note.id) || undefined}
-                  className={`absolute cursor-grab overflow-hidden rounded-sm border text-[10px] leading-none text-white active:cursor-grabbing ${
-                    selectedSet.has(note.id) ? 'border-white' : 'border-violet-900'
+                  className={`absolute cursor-grab overflow-hidden rounded-sm border text-[11px] leading-none font-semibold active:cursor-grabbing ${noteInk(note.velocity)} ${
+                    selectedSet.has(note.id) ? 'border-ink ring-1 ring-ink' : 'border-edge'
                   }`}
                   style={{
                     left: note.start * CELL_WIDTH,
@@ -375,7 +330,7 @@ export function PianoRoll({ engine, state, dispatch }: PianoRollProps) {
                     backgroundColor: noteColor(note.velocity),
                   }}
                 >
-                  <span className="pointer-events-none absolute top-[3px] left-1">{noteName(note.pitch)}</span>
+                  <span className="pointer-events-none absolute top-[2px] left-1">{noteName(note.pitch)}</span>
                   <span
                     className="absolute top-0 right-0 h-full cursor-ew-resize"
                     style={{ width: RESIZE_HANDLE_PX }}
@@ -387,9 +342,9 @@ export function PianoRoll({ engine, state, dispatch }: PianoRollProps) {
           </div>
 
           {/* Velocity lane */}
-          <div className="sticky bottom-0 z-30 flex border-t border-neutral-700 bg-neutral-900" style={{ height: VELOCITY_LANE_HEIGHT }}>
+          <div className="sticky bottom-0 z-30 flex border-t-2 border-edge bg-grid" style={{ height: VELOCITY_LANE_HEIGHT }}>
             <div
-              className="sticky left-0 z-10 flex shrink-0 items-center justify-end bg-neutral-900 pr-2 text-[10px] text-neutral-500"
+              className="sticky left-0 z-10 flex shrink-0 items-center justify-end bg-panel pr-2 text-xs text-quiet"
               style={{ width: KEYBOARD_WIDTH }}
             >
               Velocity
@@ -406,7 +361,7 @@ export function PianoRoll({ engine, state, dispatch }: PianoRollProps) {
               {clip.notes.map((note) => (
                 <div
                   key={note.id}
-                  className={`pointer-events-none absolute bottom-0 rounded-t-sm ${selectedSet.has(note.id) ? 'bg-white' : 'bg-violet-400'}`}
+                  className={`pointer-events-none absolute bottom-0 rounded-t-sm ${selectedSet.has(note.id) ? 'bg-ink' : 'bg-melody'}`}
                   style={{
                     left: note.start * CELL_WIDTH + 2,
                     width: Math.min(note.duration * CELL_WIDTH - 4, CELL_WIDTH - 8),
@@ -422,16 +377,55 @@ export function PianoRoll({ engine, state, dispatch }: PianoRollProps) {
             ref={playheadLine}
             data-testid="piano-roll-playhead"
             hidden
-            className="pointer-events-none absolute top-0 bottom-0 z-[15] w-0.5 bg-amber-300 shadow-[0_0_6px_rgba(252,211,77,0.8)]"
+            className="pointer-events-none absolute top-0 bottom-0 z-[15] w-0.5 bg-go"
             style={{ left: KEYBOARD_WIDTH }}
           />
         </div>
       </div>
-
-      <p className="text-neutral-500">
-        Click or drag on the grid to draw a note · drag a note to move it · drag its right edge to resize · Shift-click to select several, then drag one edge to extend them all · double-click,
-        right-click or Delete to remove · drag in the velocity lane to set loudness
-      </p>
     </section>
+  );
+}
+
+/** Length, velocity and Clear, for the window's title bar. */
+export function PianoRollTools({ state, dispatch }: Pick<PianoRollProps, 'state' | 'dispatch'>) {
+  const { clip, selectedIds } = state;
+  // The slider shows the most recently selected note and sets all selected notes.
+  const primary = clip.notes.find((n) => n.id === selectedIds.at(-1)) ?? null;
+  return (
+    <>
+      <label className="flex items-center gap-1.5">
+        <span className="text-quiet">Length</span>
+        <select
+          value={clip.length / STEPS_PER_BAR}
+          onChange={(e) => dispatch({ type: 'setBars', bars: Number(e.target.value) })}
+          className={`${FLAT} bg-bar`}
+        >
+          {BAR_OPTIONS.map((bars) => (
+            <option key={bars} value={bars}>
+              {bars} {bars === 1 ? 'bar' : 'bars'}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex items-center gap-1.5">
+        <span className="text-quiet">Velocity</span>
+        <input
+          type="range"
+          min={1}
+          max={127}
+          step={1}
+          aria-label="Selected note velocity"
+          disabled={!primary}
+          value={primary?.velocity ?? DEFAULT_VELOCITY}
+          onChange={(e) => dispatch({ type: 'setVelocities', ids: selectedIds, velocity: Number(e.target.value) })}
+          className="w-24 accent-accent disabled:opacity-40"
+        />
+        <span className="w-7 font-lcd">{primary ? primary.velocity : '–'}</span>
+      </label>
+      {selectedIds.length > 1 && <span className="text-accent">{selectedIds.length} notes selected</span>}
+      <button type="button" className={FLAT} onClick={() => dispatch({ type: 'clear' })}>
+        Clear notes
+      </button>
+    </>
   );
 }

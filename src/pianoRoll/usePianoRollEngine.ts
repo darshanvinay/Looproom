@@ -28,16 +28,19 @@ export function useMelodySync(engine: PianoRollEngine, state: PianoRollState): v
 export function usePlayheadLine(
   engine: PianoRollEngine,
   clipLength: number,
+  enabled: boolean,
   line: RefObject<HTMLElement | null>,
 ): void {
   const lengthRef = useRef(clipLength);
   lengthRef.current = clipLength;
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
 
   useEffect(() => {
     let frame = 0;
     const draw = () => {
       const el = line.current;
-      const position = engine.playheadPosition;
+      const position = enabledRef.current ? engine.playheadPosition : null;
       if (el) {
         if (position === null) {
           el.hidden = true;

@@ -1,7 +1,8 @@
 # Step sequencer (milestone 2)
 
-A 16-step drum sequencer with four rows (Kick, Snare, Hi-hat, 808), Play/Stop,
-BPM, per-instrument volume, sample preview and a playhead.
+A 16-step drum sequencer with four rows (Kick, Snare, Hi-hat, 808),
+per-instrument volume, sample preview and a playhead. The app shows it as the
+channel rack; Play/Stop and BPM are in the toolbar (see [layout.md](layout.md)).
 
 ## How it talks to the engine
 
@@ -29,8 +30,7 @@ src/
     sequencerState.ts             Pure reducer: pattern, BPM, volumes. No React, no audio.
     useSequencerEngine.ts         Hooks: sync state to the engine, transport, playhead.
     Sequencer.tsx                 Composes state, hooks and components.
-    Transport.tsx                 Play, Stop, BPM, Clear.
-    TrackRow.tsx                  Preview button, 16 cells, volume slider for one row.
+    TrackRow.tsx                  Volume knob, preview button and 16 cells for one row.
     sequencerState.test.ts        Reducer tests (Node).
     Sequencer.test.tsx            UI tests with a fake engine (jsdom).
 ```

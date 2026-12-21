@@ -2,92 +2,78 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type Dispatch
 import { effectiveGain } from '../engine';
 import { STEPS_PER_BAR } from '../pianoRoll/pianoRollState';
 import type { ProjectAction, ProjectState } from '../project/projectState';
-import { Transport } from '../sequencer/Transport';
-import { useSpaceBar, useTransport } from '../sequencer/useSequencerEngine';
-import { SNAP_OPTIONS, arrangementEnd, newClipId, type ArrangementAction, type ArrangementTrack } from './arrangementState';
-import { HEADER_WIDTH, RULER_HEIGHT, snapFloor, timelineBars, zoomStep } from './geometry';
+import { FLAT } from '../ui/styles';
+import { SNAP_OPTIONS, newClipId, type ArrangementAction, type ArrangementTrack } from './arrangementState';
+import { HEADER_WIDTH, RULER_HEIGHT, timelineBars, zoomStep } from './geometry';
 import { TimelineRuler } from './TimelineRuler';
 import { TrackHeader } from './TrackHeader';
 import { TrackLane } from './TrackLane';
-import { useArrangementPlayhead, usePlaybackEnd, type ArrangementEngine } from './useArrangementEngine';
+import { useClipCommands } from './useClipCommands';
+import { useArrangementPlayhead, type ArrangementEngine } from './useArrangementEngine';
 
 interface ArrangementProps {
   engine: ArrangementEngine;
   project: ProjectState;
   dispatch: Dispatch<ProjectAction>;
-  /** Open a pattern in the sequencer or piano roll. */
-  onEditPattern: (patternId: string) => void;
+  /** Whether the engine is set to play the song, rather than the open pattern. */
+  songMode: boolean;
+  onSeek: (step: number) => void;
+  /** Show a pattern in its editor. */
+  onOpenPattern: (patternId: string) => void;
+  /** False while the user is working in another window, so Delete doesn't remove clips here too. */
+  keysActive: boolean;
 }
 
-const TOOL_BUTTON =
-  'rounded-md bg-neutral-800 px-3 py-2 font-medium hover:bg-neutral-700 disabled:opacity-40 disabled:hover:bg-neutral-800';
-
-export function Arrangement({ engine, project, dispatch: dispatchProject, onEditPattern }: ArrangementProps) {
-  const { arrangement: state, patterns, openPatternIds, sequencer } = project;
+/** The playlist: tracks of clips on a timeline. Always on screen. */
+export function Arrangement({
+  engine,
+  project,
+  dispatch: dispatchProject,
+  songMode,
+  onSeek,
+  onOpenPattern,
+  keysActive,
+}: ArrangementProps) {
+  const { arrangement: state, patterns, openPatternIds } = project;
   const { tracks, clips, selectedIds, loop, cursor, snap, barWidth } = state;
   const dispatch = useCallback(
     (action: ArrangementAction) => dispatchProject({ type: 'arrangement', action }),
     [dispatchProject],
   );
+  const commands = useClipCommands(state, dispatch);
 
   const scroller = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLDivElement>(null);
   const marker = useRef<HTMLDivElement>(null);
-  const readout = useRef<HTMLOutputElement>(null);
 
   const stepWidth = barWidth / STEPS_PER_BAR;
   const bars = timelineBars(state);
   const width = bars * barWidth;
   const patternsById = useMemo(() => new Map(patterns.map((p) => [p.id, p])), [patterns]);
 
-  // ── Playback ───────────────────────────────────────────────────────
-
-  const { playing, play, stop, refresh } = useTransport(engine);
-  usePlaybackEnd(engine, refresh);
-  useArrangementPlayhead(engine, cursor, stepWidth, { scroller, line, marker, readout });
-
-  const songEnd = arrangementEnd(clips);
-  const canPlay = songEnd > 0;
-
-  const playFrom = (step: number) => {
-    if (!canPlay) return;
-    let from = step;
-    if (loop.enabled && (from < loop.start || from >= loop.end)) from = loop.start;
-    else if (!loop.enabled && from >= songEnd) from = 0;
-    void play(from);
-  };
-  const seek = (step: number) => {
-    dispatch({ type: 'setCursor', step });
-    if (engine.isPlaying) {
-      stop();
-      playFrom(step);
-    }
-  };
-  useSpaceBar(() => (engine.isPlaying ? stop() : playFrom(cursor)));
+  useArrangementPlayhead(engine, cursor, stepWidth, songMode, { scroller, line, marker });
 
   // ── Editing ────────────────────────────────────────────────────────
 
-  const addClip = (track: ArrangementTrack, start: number) => {
-    const pattern = patternsById.get(openPatternIds[track.source]);
-    if (!pattern) return;
+  const addClip = (track: ArrangementTrack, patternId: string, start: number) => {
+    const pattern = patternsById.get(patternId);
+    if (pattern?.source !== track.source) return;
     dispatch({
       type: 'addClip',
-      clip: { id: newClipId(), trackId: track.id, patternId: pattern.id, start, length: pattern.content.length },
+      clip: { id: newClipId(), trackId: track.id, patternId, start, length: pattern.content.length },
     });
   };
-  const duplicate = () => dispatch({ type: 'duplicateClips', ids: selectedIds, newIds: selectedIds.map(newClipId) });
-  const remove = () => dispatch({ type: 'deleteClips', ids: selectedIds });
-  const selectedClips = clips.filter((c) => selectedIds.includes(c.id));
 
   useEffect(() => {
+    if (!keysActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (selectedIds.length === 0 || (e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
       const nudge = e.key === 'ArrowLeft' ? -snap : e.key === 'ArrowRight' ? snap : 0;
-      if (e.key === 'Delete' || e.key === 'Backspace') remove();
+      if (e.key === 'Delete' || e.key === 'Backspace') commands.remove();
       else if (e.key === 'Escape') dispatch({ type: 'select', id: null });
-      else if (e.key.toLowerCase() === 'd' && (e.metaKey || e.ctrlKey)) duplicate();
+      else if (e.key.toLowerCase() === 'd' && (e.metaKey || e.ctrlKey)) commands.duplicate();
       else if (nudge !== 0 && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        dispatch({ type: 'moveClips', origins: selectedClips, delta: nudge });
+        dispatch({ type: 'moveClips', origins: clips.filter((c) => selectedIds.includes(c.id)), delta: nudge });
       } else return;
       e.preventDefault();
     };
@@ -108,71 +94,25 @@ export function Arrangement({ engine, project, dispatch: dispatchProject, onEdit
 
   // Beat lines only where there's room for them.
   const lineEvery = (px: number, alpha: number) => ({
-    image: `linear-gradient(to right, rgba(255,255,255,${alpha}) 1px, transparent 1px)`,
+    image: `linear-gradient(to right, rgba(10,14,16,${alpha}) 1px, transparent 1px)`,
     size: `${px}px 100%`,
   });
   const gridLines = [
-    lineEvery(barWidth, 0.16),
-    ...(barWidth >= 64 ? [lineEvery(barWidth / 4, 0.06)] : []),
-    ...(barWidth >= 256 ? [lineEvery(stepWidth, 0.03)] : []),
+    lineEvery(barWidth, 0.6),
+    ...(barWidth >= 64 ? [lineEvery(barWidth / 4, 0.28)] : []),
+    ...(barWidth >= 256 ? [lineEvery(stepWidth, 0.14)] : []),
   ];
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col gap-3" aria-label="Arrangement">
-      <Transport
-        playing={playing}
-        canPlay={canPlay}
-        bpm={sequencer.bpm}
-        onPlay={() => playFrom(cursor)}
-        onStop={stop}
-        onBpmChange={(bpm) => dispatchProject({ type: 'sequencer', action: { type: 'setBpm', bpm } })}
-      >
-        <output
-          ref={readout}
-          aria-label="Position (bar.beat.sixteenth)"
-          title="Bar . beat . sixteenth"
-          className="w-24 rounded-md bg-neutral-900 px-3 py-2 text-center font-mono text-amber-200 tabular-nums"
-        />
-        <button type="button" className={TOOL_BUTTON} onClick={() => seek(0)}>
-          Back to start
-        </button>
-        <button
-          type="button"
-          aria-pressed={loop.enabled}
-          onClick={() => dispatch({ type: 'setLoopEnabled', enabled: !loop.enabled })}
-          className={loop.enabled ? 'rounded-md bg-emerald-600 px-3 py-2 font-medium hover:bg-emerald-500' : TOOL_BUTTON}
-        >
-          Loop
-        </button>
-      </Transport>
-
-      <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Clip tools">
-        <button type="button" className={TOOL_BUTTON} disabled={selectedIds.length === 0} onClick={duplicate}>
-          Duplicate
-        </button>
-        <button type="button" className={TOOL_BUTTON} disabled={selectedIds.length === 0} onClick={remove}>
-          Delete
-        </button>
-        <button
-          type="button"
-          className={TOOL_BUTTON}
-          disabled={selectedClips.length === 0}
-          onClick={() =>
-            dispatch({
-              type: 'setLoopRange',
-              start: Math.min(...selectedClips.map((c) => c.start)),
-              end: arrangementEnd(selectedClips),
-            })
-          }
-        >
-          Loop selection
-        </button>
-        <label className="ml-auto flex items-center gap-2">
-          <span className="text-neutral-400">Snap</span>
+    <section className="flex min-h-0 flex-1 flex-col" aria-label="Playlist">
+      <div className="flex h-8 shrink-0 items-center gap-3 bg-bar px-2.5" role="toolbar" aria-label="Playlist tools">
+        <h2 className="mr-1 font-semibold">Playlist</h2>
+        <label className="flex items-center gap-1.5">
+          <span className="text-quiet">Snap</span>
           <select
             value={snap}
             onChange={(e) => dispatch({ type: 'setSnap', snap: Number(e.target.value) })}
-            className="rounded-md bg-neutral-800 px-2 py-2"
+            className={`${FLAT} bg-bar`}
           >
             {SNAP_OPTIONS.map(({ label, steps }) => (
               <option key={steps} value={steps}>
@@ -181,12 +121,20 @@ export function Arrangement({ engine, project, dispatch: dispatchProject, onEdit
             ))}
           </select>
         </label>
-        <div className="flex items-center gap-1" role="group" aria-label="Zoom">
-          <span className="px-1 text-neutral-400">Zoom</span>
+        <button
+          type="button"
+          aria-pressed={loop.enabled}
+          onClick={() => dispatch({ type: 'setLoopEnabled', enabled: !loop.enabled })}
+          className={loop.enabled ? 'h-6 rounded bg-go px-2 font-semibold text-on-accent' : FLAT}
+        >
+          Loop
+        </button>
+        <div className="ml-auto flex items-center" role="group" aria-label="Zoom">
           <button
             type="button"
-            className={TOOL_BUTTON}
+            className={FLAT}
             aria-label="Zoom out"
+            title="Zoom out"
             disabled={zoomOut === barWidth}
             onClick={() => dispatch({ type: 'setBarWidth', barWidth: zoomOut })}
           >
@@ -194,8 +142,9 @@ export function Arrangement({ engine, project, dispatch: dispatchProject, onEdit
           </button>
           <button
             type="button"
-            className={TOOL_BUTTON}
+            className={FLAT}
             aria-label="Zoom in"
+            title="Zoom in"
             disabled={zoomIn === barWidth}
             onClick={() => dispatch({ type: 'setBarWidth', barWidth: zoomIn })}
           >
@@ -207,23 +156,21 @@ export function Arrangement({ engine, project, dispatch: dispatchProject, onEdit
       <div
         ref={scroller}
         data-testid="timeline"
-        className="relative min-h-72 flex-1 overflow-auto overscroll-x-contain rounded-md border border-neutral-800 bg-neutral-950"
+        className="relative min-h-0 flex-1 overflow-auto overscroll-x-contain bg-grid"
       >
         <div className="relative min-h-full" style={{ width: HEADER_WIDTH + width }}>
-          <div className="sticky top-0 z-30 flex bg-neutral-900" style={{ height: RULER_HEIGHT }}>
+          <div className="sticky top-0 z-30 flex bg-lcd" style={{ height: RULER_HEIGHT }}>
             <div
-              className="sticky left-0 z-10 flex shrink-0 items-end border-r border-b border-neutral-700 bg-neutral-900 px-4 pb-1.5 text-xs text-neutral-500"
+              className="sticky left-0 z-10 shrink-0 border-r-2 border-b border-edge bg-lcd"
               style={{ width: HEADER_WIDTH }}
-            >
-              Tracks
-            </div>
+            />
             <TimelineRuler
               state={state}
               bars={bars}
               stepWidth={stepWidth}
               marker={marker}
               dispatch={dispatch}
-              onSeek={seek}
+              onSeek={onSeek}
             />
           </div>
 
@@ -240,7 +187,7 @@ export function Arrangement({ engine, project, dispatch: dispatchProject, onEdit
           >
             {loop.enabled && (
               <div
-                className="absolute inset-y-0 border-x border-emerald-500/60 bg-emerald-500/10"
+                className="absolute inset-y-0 border-x border-go/60 bg-go/10"
                 style={{ left: loop.start * stepWidth, width: (loop.end - loop.start) * stepWidth }}
               />
             )}
@@ -250,11 +197,7 @@ export function Arrangement({ engine, project, dispatch: dispatchProject, onEdit
             <div key={track.id} className="flex">
               <TrackHeader
                 track={track}
-                patterns={patterns.filter((p) => p.source === track.source)}
-                openPatternId={openPatternIds[track.source]}
                 onMixChange={(mix) => dispatch({ type: 'setTrackMix', trackId: track.id, mix })}
-                onChoosePattern={(id) => dispatchProject({ type: 'openPattern', id })}
-                onAddClip={() => addClip(track, snapFloor(cursor, snap))}
               />
               <TrackLane
                 track={track}
@@ -264,31 +207,27 @@ export function Arrangement({ engine, project, dispatch: dispatchProject, onEdit
                 stepWidth={stepWidth}
                 width={width}
                 dispatch={dispatch}
-                onAddClip={addClip}
-                onEditPattern={onEditPattern}
+                onAddClip={(t, start) => addClip(t, openPatternIds[t.source], start)}
+                onOpenPattern={onOpenPattern}
+                onDropPattern={addClip}
               />
             </div>
           ))}
 
           {clips.length === 0 && (
-            <p className="sticky left-60 w-fit p-6 text-neutral-400">
-              Double-click a track to place its pattern there, or use + Add.
+            <p className="sticky left-36 w-fit p-6 text-quiet">
+              Drag a pattern here from the browser, or double-click a track to place its pattern.
             </p>
           )}
 
           <div
             ref={line}
             data-testid="arrangement-playhead"
-            className="pointer-events-none absolute bottom-0 z-[15] w-0.5 bg-amber-300 shadow-[0_0_6px_rgba(252,211,77,0.8)]"
+            className="pointer-events-none absolute bottom-0 z-[15] w-0.5 bg-go"
             style={{ left: HEADER_WIDTH, top: RULER_HEIGHT }}
           />
         </div>
       </div>
-
-      <p className="text-neutral-500">
-        Drag a clip to move it, or its right edge to resize · Shift-click to select several · ⌘/Ctrl+D duplicates, Delete
-        removes, arrow keys nudge · double-click a clip to edit its pattern · drag along the top of the ruler to set the loop
-      </p>
     </section>
   );
 }

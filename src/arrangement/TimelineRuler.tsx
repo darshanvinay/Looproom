@@ -2,7 +2,7 @@ import { useRef, type Dispatch, type PointerEvent, type RefObject } from 'react'
 import type { LoopRange } from '../engine';
 import type { ArrangementAction, ArrangementState } from './arrangementState';
 import { LOOP_LANE_HEIGHT, RESIZE_HANDLE_PX, RULER_HEIGHT, barLabelInterval, formatPosition, snapFloor, snapRound } from './geometry';
-import { capturePointer, pointerX } from './pointer';
+import { capturePointer, pointerX } from '../ui/pointer';
 
 type Drag =
   | { kind: 'create'; anchor: number }
@@ -74,11 +74,11 @@ export function TimelineRuler({ state, bars, stepWidth, marker, dispatch, onSeek
 
   const interval = barLabelInterval(barWidth);
   return (
-    <div className="relative border-b border-neutral-700 select-none" style={{ width: bars * barWidth, height: RULER_HEIGHT }}>
+    <div className="relative border-b border-edge bg-lcd select-none" style={{ width: bars * barWidth, height: RULER_HEIGHT }}>
       <div
         data-testid="loop-lane"
         title="Drag to set the loop range. Click the range to turn it on or off."
-        className="relative cursor-crosshair touch-none overflow-hidden bg-neutral-950/60"
+        className="relative cursor-crosshair touch-none overflow-hidden"
         style={{ height: LOOP_LANE_HEIGHT }}
         onPointerDown={onLoopDown}
         onPointerMove={onLoopMove}
@@ -89,7 +89,7 @@ export function TimelineRuler({ state, bars, stepWidth, marker, dispatch, onSeek
           data-testid="loop-range"
           data-enabled={loop.enabled || undefined}
           className={`absolute inset-y-0.5 flex cursor-grab items-center justify-between rounded-sm px-2 text-[10px] leading-none font-bold ${
-            loop.enabled ? 'bg-emerald-500 text-emerald-950' : 'bg-neutral-700 text-neutral-400'
+            loop.enabled ? 'bg-go text-on-accent' : 'bg-bar text-quiet'
           }`}
           style={{ left: loop.start * stepWidth, width: (loop.end - loop.start) * stepWidth }}
         >
@@ -110,7 +110,7 @@ export function TimelineRuler({ state, bars, stepWidth, marker, dispatch, onSeek
         {Array.from({ length: Math.ceil(bars / interval) }, (_, i) => i * interval).map((bar) => (
           <span
             key={bar}
-            className="pointer-events-none absolute inset-y-0 border-l border-neutral-600 pt-1.5 pl-1.5 text-[11px] leading-none text-neutral-300 tabular-nums"
+            className="pointer-events-none absolute inset-y-0 border-l border-bar pt-1 pl-1.5 font-lcd text-sm leading-none text-ink"
             style={{ left: bar * barWidth }}
           >
             {bar + 1}
@@ -120,7 +120,7 @@ export function TimelineRuler({ state, bars, stepWidth, marker, dispatch, onSeek
       <div
         ref={marker}
         data-testid="playhead-marker"
-        className="pointer-events-none absolute bottom-0 left-0 -ml-[5px] h-0 w-0 border-x-[6px] border-t-[9px] border-x-transparent border-t-amber-300"
+        className="pointer-events-none absolute bottom-0 left-0 -ml-[5px] h-0 w-0 border-x-[6px] border-t-[9px] border-x-transparent border-t-go"
       />
       <span className="sr-only">
         Loop {loop.enabled ? 'on' : 'off'}, from {formatPosition(loop.start)} to {formatPosition(loop.end)}

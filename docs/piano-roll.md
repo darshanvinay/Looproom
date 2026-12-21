@@ -87,7 +87,7 @@ src/pianoRoll/
 - **State lives in the project reducer** since milestone 4 (see
   [arrangement.md](arrangement.md)); `pianoRollReducer` itself is unchanged.
 - **The piano roll is a sibling of the sequencer, not inside it.** Transport
-  (Play/Stop/BPM/Space) stays in the sequencer; both talk to the same engine.
+  (Play/Stop/BPM/Space) is in the toolbar; all of them talk to the same engine.
   The piano roll reads the playhead straight from the engine every frame, so
   it needed no change to sequencer components or tests.
 - **The playhead line bypasses React.** It glides continuously, so it's moved

@@ -34,13 +34,9 @@ export function App() {
   }, []);
 
   return (
-    <main className="flex min-h-screen flex-col gap-6 p-8 text-sm">
-      <header className="flex items-baseline justify-between">
-        <h1 className="text-2xl font-bold tracking-tight">Looproom</h1>
-        <p className="text-neutral-500">Program a beat, draw a melody, arrange a song · Space to play/stop</p>
-      </header>
-      {loadError && <p className="rounded-md bg-red-950 px-3 py-2 text-red-300">{loadError}</p>}
+    <div className="flex h-dvh flex-col overflow-hidden text-sm leading-[18px]">
+      {loadError && <p className="bg-red-950 px-3 py-2 text-red-300">{loadError}</p>}
       {engine && restored && <Workspace engine={engine} store={store} restored={restored} />}
-    </main>
+    </div>
   );
 }

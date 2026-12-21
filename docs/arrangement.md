@@ -37,8 +37,8 @@ the only place that writes their edits back to the library.
 There is still one audio clock, one `LookaheadScheduler` and one ticker. The
 engine has two playback modes, and `handleStep` branches on them:
 
-- `'pattern'` (Patterns view): the open beat and melody loop, as before.
-- `'song'` (Arrangement view): each scheduler step is mapped to a timeline
+- `'pattern'` (PAT in the toolbar): the open beat and melody loop, as before.
+- `'song'` (SONG in the toolbar): each scheduler step is mapped to a timeline
   position, and `songEventsAtStep` finds the hits and notes that start there.
 
 ```
@@ -96,13 +96,14 @@ src/project/
   projectState.ts             Project reducer and pattern library
   buildSong.ts                Arrangement -> engine song
   useProjectSync.ts           Pushes the project to the engine
-  Workspace.tsx               Owns the project; Patterns / Arrangement views
-  PatternPicker.tsx           Open, New and Duplicate for patterns
+  Workspace.tsx               Owns the project and the windows, see layout.md
 src/arrangement/
   arrangementState.ts         Tracks, clips, loop reducer (pure)
   geometry.ts                 Layout, snapping and zoom math (pure)
-  useArrangementEngine.ts     Playhead drawing, view following
-  Arrangement.tsx             Transport, tools, keyboard, timeline layout
+  useArrangementEngine.ts     Playhead drawing, view following, position readout
+  useClipCommands.ts          Duplicate, delete, loop selection
+  patternDrag.ts              Data type for dragging patterns to a track
+  Arrangement.tsx             Tools, keyboard, timeline layout
   TimelineRuler.tsx           Loop lane and bar numbers
   TrackHeader.tsx, TrackLane.tsx, ClipView.tsx
 ```

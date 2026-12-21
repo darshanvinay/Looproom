@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LoopRange, PlaybackMode, Song } from '../engine';
 import { CELL_WIDTH, topOfPitch } from '../pianoRoll/geometry';
@@ -44,6 +44,7 @@ function createFakeEngine() {
     setMelody: vi.fn(),
     setMelodyVolume: vi.fn(),
     previewNote: vi.fn(async () => {}),
+    setMetronomeEnabled: vi.fn(),
   };
   return engine;
 }
@@ -70,6 +71,11 @@ afterEach(() => {
 const BAR = 96; // default zoom; jsdom rects are all at (0, 0)
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const click = (name: string | RegExp) => fireEvent.click(button(name));
+/** Choose a command from a toolbar menu. */
+const choose = (menu: string, item: RegExp) => {
+  click(menu);
+  click(item);
+};
 const lane = (track: string) => screen.getByTestId(`lane-${track}`);
 const clipEls = () => [...document.querySelectorAll<HTMLElement>('[data-clip-id]')];
 const placed = (track = 0) => engine.song!.tracks[track]!.clips.map((c) => [c.start, c.length]);
@@ -85,15 +91,19 @@ const nextFrames = () =>
 
 describe('Workspace', () => {
   it('goes from a beat and a melody to a looping arrangement', async () => {
+    expect(engine.mode).toBe('song'); // the app opens on the playlist
+    click('Channel rack');
+    expect(engine.mode).toBe('pattern');
     click('Kick step 1');
+    click('Piano roll');
     const grid = screen.getByTestId('note-grid');
     fireEvent.pointerDown(grid, { button: 0, clientX: CELL_WIDTH * 4 + 2, clientY: topOfPitch(60) + 2 });
     fireEvent.pointerUp(grid);
 
-    click('Arrangement');
+    click('Playlist');
     expect(engine.mode).toBe('song');
-    click('Add Drums clip');
-    click('Add Melody clip');
+    click('Add Beat 1 to the playlist');
+    click('Add Melody 1 to the playlist');
     expect(placed(0)).toEqual([[0, 16]]);
     expect(placed(1)).toEqual([[0, 32]]);
     const [drums, melody] = engine.song!.tracks;
@@ -101,26 +111,24 @@ describe('Workspace', () => {
     expect(melody!.source === 'melody' && melody!.clips[0]!.content.notes[0]).toMatchObject({ pitch: 60, start: 4 });
 
     drag(lane('drums'), 10, 10 + 2 * BAR);
-    click('Duplicate');
+    choose('Edit', /^Duplicate clips/);
     expect(placed(0)).toEqual([[32, 16], [48, 16]]);
 
-    await act(async () => click(/play/i));
+    await act(async () => click('Play'));
     expect(engine.start).toHaveBeenLastCalledWith(0);
-    expect(button(/play/i)).toHaveProperty('disabled', true);
-    click(/stop/i);
+    expect(button('Play')).toHaveProperty('disabled', true);
+    click('Stop');
     expect(engine.isPlaying).toBe(false);
 
     drag(screen.getByTestId('loop-lane'), 5 * BAR + 5, 7 * BAR - 5);
     expect(engine.loop).toEqual({ start: 80, end: 112 });
-    await act(async () => click(/play/i));
+    await act(async () => click('Play'));
     expect(engine.start).toHaveBeenLastCalledWith(80); // the cursor is outside the loop
   });
 
   describe('arrangement', () => {
-    beforeEach(() => click('Arrangement'));
-
     it('has nothing to play until there is a clip', () => {
-      expect(button(/play/i)).toHaveProperty('disabled', true);
+      expect(button('Play')).toHaveProperty('disabled', true);
       fireEvent.keyDown(document.body, { code: 'Space' });
       expect(engine.start).not.toHaveBeenCalled();
     });
@@ -131,7 +139,7 @@ describe('Workspace', () => {
     });
 
     it('snaps moves to the chosen grid; a click alone moves nothing', () => {
-      click('Add Drums clip');
+      click('Add Beat 1 to the playlist');
       drag(lane('drums'), 10, 12);
       expect(placed()).toEqual([[0, 16]]);
       fireEvent.change(screen.getByRole('combobox', { name: 'Snap' }), { target: { value: '4' } });
@@ -140,7 +148,7 @@ describe('Workspace', () => {
     });
 
     it('resizes from the right edge', () => {
-      click('Add Drums clip');
+      click('Add Beat 1 to the playlist');
       drag(lane('drums'), BAR - 3, 3 * BAR - 3);
       expect(placed()).toEqual([[0, 48]]);
       drag(lane('drums'), 3 * BAR - 3, 5); // never below one grid unit
@@ -148,8 +156,8 @@ describe('Workspace', () => {
     });
 
     it('selects, multi-selects and moves clips together', () => {
-      click('Add Drums clip');
-      click('Add Melody clip');
+      click('Add Beat 1 to the playlist');
+      click('Add Melody 1 to the playlist');
       press(lane('drums'), 10);
       fireEvent.pointerUp(lane('drums'));
       press(lane('melody'), 10, { shiftKey: true });
@@ -161,7 +169,7 @@ describe('Workspace', () => {
     });
 
     it('duplicates, nudges and deletes from the keyboard', () => {
-      click('Add Drums clip');
+      click('Add Beat 1 to the playlist');
       fireEvent.keyDown(document.body, { key: 'd', metaKey: true });
       expect(placed()).toEqual([[0, 16], [16, 16]]);
       fireEvent.keyDown(document.body, { key: 'ArrowRight' });
@@ -172,6 +180,7 @@ describe('Workspace', () => {
 
     it('mutes, solos and sets the volume of a track', () => {
       click('Mute Drums');
+      click('Mixer');
       click('Solo Melody');
       fireEvent.change(screen.getByRole('slider', { name: 'Melody track volume' }), { target: { value: '0.4' } });
       expect(engine.song!.tracks).toMatchObject([{ muted: true, soloed: false }, { soloed: true, volume: 0.4 }]);
@@ -193,14 +202,14 @@ describe('Workspace', () => {
       press(loopLane, 3 * BAR);
       fireEvent.pointerUp(loopLane);
       expect(engine.loop).toBeNull();
-      click('Add Drums clip');
-      click('Loop selection');
+      click('Add Beat 1 to the playlist');
+      choose('Edit', /^Loop selection/);
       expect(engine.loop).toEqual({ start: 0, end: 16 });
     });
 
     it('plays from where the ruler was clicked, and jumps there while playing', async () => {
-      click('Add Drums clip');
-      click('Duplicate');
+      click('Add Beat 1 to the playlist');
+      choose('Edit', /^Duplicate clips/);
       const ruler = screen.getByTestId('bar-ruler');
       press(ruler, BAR);
       expect(screen.getByTestId('arrangement-playhead').isConnected).toBe(true);
@@ -212,54 +221,172 @@ describe('Workspace', () => {
     });
 
     it('follows the engine for the playhead and the end of the song', async () => {
-      click('Add Drums clip');
-      await act(async () => click(/play/i));
+      click('Add Beat 1 to the playlist');
+      await act(async () => click('Play'));
       engine.playheadPosition = 6.5;
       await nextFrames();
       expect(screen.getByTestId('arrangement-playhead').style.transform).toBe(`translateX(${(6.5 * BAR) / 16}px)`);
       expect(screen.getByRole('status').textContent).toBe('1.2.3');
       engine.playheadPosition = null;
       act(() => engine.finish());
-      expect(button(/play/i)).toHaveProperty('disabled', false);
+      expect(button('Play')).toHaveProperty('disabled', false);
       await nextFrames();
       expect(screen.getByTestId('arrangement-playhead').style.transform).toBe('translateX(0px)');
     });
 
     it('zooms the timeline', () => {
-      click('Add Drums clip');
+      click('Add Beat 1 to the playlist');
       const before = parseFloat(clipEls()[0]!.style.width);
       click('Zoom in');
       expect(parseFloat(clipEls()[0]!.style.width)).toBeGreaterThan(before);
     });
 
-    it('opens a clip in its editor, and edits reach the clip', () => {
-      click('Add Drums clip');
-      fireEvent.doubleClick(lane('drums'), { clientX: 10 });
+    it('opens a clip in its editor with one click, and edits reach the clip', () => {
+      click('Add Beat 1 to the playlist');
+      const tap = (track: string) => {
+        press(lane(track), 10);
+        fireEvent.pointerUp(lane(track));
+      };
+      tap('drums');
+      expect(screen.getByRole('region', { name: 'Channel rack: Beat 1' })).toBeTruthy();
       expect(engine.mode).toBe('pattern');
       click('Snare step 3');
       const track = engine.song!.tracks[0]!;
       expect(track.source === 'drums' && track.clips[0]!.content.tracks.snare![2]).toBe(true);
+
+      click('Add Melody 1 to the playlist');
+      tap('melody');
+      expect(screen.getByRole('region', { name: 'Piano roll: Melody 1' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Snare step 3' })).toBeNull(); // one editor at a time
+    });
+
+    it('does not open a clip that was dragged or resized', () => {
+      click('Add Beat 1 to the playlist');
+      drag(lane('drums'), 10, 10 + BAR);
+      drag(lane('drums'), 2 * BAR - 3, 3 * BAR - 3);
+      expect(screen.queryByRole('region', { name: /^Channel rack/ })).toBeNull();
+    });
+
+    it('takes a pattern dragged from the browser, on the track that can play it', () => {
+      const data = new Map<string, string>();
+      const dataTransfer = {
+        setData: (type: string, value: string) => void data.set(type, value),
+        getData: (type: string) => data.get(type) ?? '',
+        get types() {
+          return [...data.keys()];
+        },
+      };
+      fireEvent.dragStart(button('Beat 1'), { dataTransfer });
+      expect(fireEvent.dragOver(lane('melody'), { dataTransfer })).toBe(true); // not accepted
+      fireEvent.drop(lane('melody'), { dataTransfer });
+      expect(clipEls()).toHaveLength(0);
+      expect(fireEvent.dragOver(lane('drums'), { dataTransfer })).toBe(false); // accepted
+      const drop = createEvent.drop(lane('drums'), { dataTransfer });
+      Object.defineProperty(drop, 'clientX', { value: 2.5 * BAR }); // jsdom's drag events have no position
+      fireEvent(lane('drums'), drop);
+      expect(placed()).toEqual([[32, 16]]);
     });
   });
 
-  it('places the pattern chosen in the track header', () => {
-    within(screen.getByRole('group', { name: 'Drum pattern' })).getByRole('button', { name: 'New' }).click();
-    click('Arrangement');
-    fireEvent.change(screen.getByRole('combobox', { name: 'Drums pattern to add' }), { target: { value: 'beat-1' } });
-    click('Add Drums clip');
-    expect(clipEls()[0]!.textContent).toBe('Beat 1');
+  it('places the pattern that is open', () => {
+    click('Channel rack');
+    click('New');
+    expect(screen.getByRole('region', { name: 'Channel rack: Beat 2' })).toBeTruthy();
+    fireEvent.doubleClick(lane('drums'), { clientX: 5 });
+    expect(clipEls()[0]!.textContent).toBe('Beat 2');
   });
 
-  it('switching views stops playback', async () => {
-    await act(async () => click(/play/i));
-    click('Arrangement');
-    expect(engine.isPlaying).toBe(false);
+  describe('windows', () => {
+    it('closes from its tab, its close button or the Playlist tab', () => {
+      const isOpen = () => screen.queryByRole('region', { name: 'Mixer' }) !== null;
+      for (const close of ['Mixer', 'Close window', 'Playlist']) {
+        click('Mixer');
+        expect(isOpen()).toBe(true);
+        click(close);
+        expect(isOpen()).toBe(false);
+      }
+    });
+
+    it('keeps playing the same thing while windows open and close', async () => {
+      click('Add Beat 1 to the playlist');
+      await act(async () => click('Play'));
+      for (const name of ['Channel rack', 'Piano roll', 'Mixer', 'Playlist']) click(name);
+      expect(engine.isPlaying).toBe(true);
+      expect(engine.mode).toBe('song');
+      click('PAT');
+      expect(engine.isPlaying).toBe(false);
+      expect(engine.mode).toBe('pattern');
+    });
+
+    it('sends Delete to the window that was used last', () => {
+      click('Add Melody 1 to the playlist');
+      press(lane('melody'), 10);
+      fireEvent.pointerUp(lane('melody'));
+      const grid = screen.getByTestId('note-grid');
+      fireEvent.pointerDown(grid, { button: 0, clientX: 2, clientY: topOfPitch(60) + 2 });
+      fireEvent.pointerUp(grid);
+      fireEvent.keyDown(document.body, { key: 'Delete' }); // the note, not the selected clip
+      expect(document.querySelector('[data-note-id]')).toBeNull();
+      expect(clipEls()).toHaveLength(1);
+      press(lane('melody'), 10);
+      fireEvent.pointerUp(lane('melody'));
+      fireEvent.keyDown(document.body, { key: 'Delete' });
+      expect(clipEls()).toHaveLength(0);
+    });
+  });
+
+  describe('transport', () => {
+    beforeEach(() => click('Channel rack'));
+
+    it('plays and stops the open pattern, with buttons or the space bar', async () => {
+      expect(button('Stop')).toHaveProperty('disabled', true);
+      await act(async () => click('Play'));
+      expect(engine.start).toHaveBeenCalledTimes(1);
+      expect(button('Play')).toHaveProperty('disabled', true);
+      click('Stop');
+      expect(engine.isPlaying).toBe(false);
+      await act(async () => void fireEvent.keyDown(document.body, { code: 'Space' }));
+      expect(engine.isPlaying).toBe(true);
+      fireEvent.keyDown(document.body, { code: 'Space' });
+      expect(engine.isPlaying).toBe(false);
+    });
+
+    it('stays stopped if Stop wins while Play is still starting', async () => {
+      engine.start.mockImplementationOnce(async () => {}); // start() resolved but cancelled
+      await act(async () => click('Play'));
+      expect(button('Play')).toHaveProperty('disabled', false);
+    });
+
+    it('waits for a complete BPM value before clamping', () => {
+      const input = screen.getByRole('spinbutton');
+      fireEvent.change(input, { target: { value: '9' } }); // on the way to 95
+      expect(engine.bpm).toBe(120);
+      fireEvent.change(input, { target: { value: '95' } });
+      expect(engine.bpm).toBe(95);
+      fireEvent.change(input, { target: { value: '5000' } });
+      fireEvent.blur(input);
+      expect(engine.bpm).toBe(999);
+    });
+
+    it('switches the metronome', () => {
+      click('Metronome');
+      expect(engine.setMetronomeEnabled).toHaveBeenLastCalledWith(true);
+    });
+
+    it('clears the steps', () => {
+      click('Kick step 1');
+      click('Clear steps');
+      expect(button('Kick step 1').getAttribute('aria-pressed')).toBe('false');
+    });
   });
 
   describe('persistence', () => {
     const setBpm = (bpm: number) => fireEvent.change(screen.getByRole('spinbutton'), { target: { value: String(bpm) } });
     const settle = () => act(async () => {});
-    const kickIsOn = () => button('Kick step 1').getAttribute('aria-pressed');
+    const kickIsOn = () => {
+      if (!screen.queryByRole('button', { name: 'Kick step 1' })) click('Channel rack');
+      return button('Kick step 1').getAttribute('aria-pressed');
+    };
     const refresh = async () => {
       window.dispatchEvent(new Event('pagehide'));
       cleanup();
@@ -267,10 +394,10 @@ describe('Workspace', () => {
     };
 
     it('brings the song back after a refresh, even right after an edit', async () => {
+      click('Channel rack');
       click('Kick step 1');
       setBpm(93);
-      click('Arrangement');
-      click('Add Drums clip');
+      click('Add Beat 1 to the playlist');
       click('Mute Melody');
       drag(screen.getByTestId('loop-lane'), 5 * BAR + 5, 7 * BAR - 5);
       await refresh();
@@ -283,8 +410,7 @@ describe('Workspace', () => {
 
     it('writes once after a burst of edits, and not for a selection', async () => {
       vi.useFakeTimers();
-      click('Arrangement');
-      click('Add Drums clip');
+      click('Add Beat 1 to the playlist');
       setBpm(90);
       setBpm(95);
       expect(store.write).not.toHaveBeenCalled();
@@ -311,34 +437,36 @@ describe('Workspace', () => {
     it('goes back to the saved project on Load, once confirmed, and stops playback', async () => {
       const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
       setBpm(90);
-      click('Save');
+      choose('File', /^Save/);
       await settle();
       expect(screen.getByText(/^Saved at/)).toBeTruthy();
       setBpm(140);
+      click('Channel rack');
       click('Kick step 1');
-      click('Load');
+      choose('File', /^Load/);
       await settle();
       expect(confirm).toHaveBeenCalledTimes(1);
       expect(engine.bpm).toBe(140);
 
       confirm.mockReturnValue(true);
-      await act(async () => click(/play/i));
-      click('Load');
+      await act(async () => click('Play'));
+      choose('File', /^Load/);
       await settle();
       expect(engine.bpm).toBe(90);
       expect(kickIsOn()).toBe('false');
       expect(engine.isPlaying).toBe(false);
-      expect(button(/play/i)).toHaveProperty('disabled', false);
+      expect(button('Play')).toHaveProperty('disabled', false);
     });
 
     it('does not ask before loading when nothing would be lost', async () => {
       const confirm = vi.spyOn(window, 'confirm');
+      click('Piano roll');
       const grid = screen.getByTestId('note-grid');
       fireEvent.pointerDown(grid, { button: 0, clientX: 2, clientY: topOfPitch(60) + 2 });
       fireEvent.pointerUp(grid);
-      click('Save');
+      choose('File', /^Save/);
       await settle();
-      click('Load');
+      choose('File', /^Load/);
       await settle();
       expect(confirm).not.toHaveBeenCalled();
       expect(screen.getByText('Loaded your saved project')).toBeTruthy();
@@ -346,12 +474,12 @@ describe('Workspace', () => {
 
     it('keeps the current song when there is nothing usable to load', async () => {
       setBpm(90);
-      click('Load');
+      choose('File', /^Load/);
       await settle();
       expect(screen.getByText('There is no saved project yet.')).toBeTruthy();
       vi.spyOn(console, 'warn').mockImplementation(() => {});
       store.slots.set('saved', '{oops');
-      click('Load');
+      choose('File', /^Load/);
       await settle();
       expect(screen.getByText(/could not be read/)).toBeTruthy();
       expect(engine.bpm).toBe(90);
@@ -359,7 +487,7 @@ describe('Workspace', () => {
 
     it('reports a failed Save', async () => {
       store.write.mockRejectedValueOnce(new Error('full'));
-      click('Save');
+      choose('File', /^Save/);
       await settle();
       expect(screen.getByText(/^Could not save/)).toBeTruthy();
     });
