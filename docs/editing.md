@@ -1,4 +1,4 @@
-# Undo, commands and shortcuts
+# Undo, commands, shortcuts and clipboard
 
 ```
 drags, dials ───┐
@@ -39,6 +39,22 @@ all read it. To add a shortcut, add a command; never add a key listener.
 - An open menu or dialog takes its keys first. Those, and Enter on a focused clip
   or field, are the only other key handlers.
 
+## Clipboard
+
+One clipboard holds notes or clips, marked by `kind`. It lives in `App`, above the
+open project, so it can carry clips from one project to another.
+
+- **Notes** keep pitch, length, velocity and timing, counted from the beat the
+  first one is in. They go to the orange marker on the piano roll's ruler. Copying
+  puts it after the notes, cutting where they were, and pasting moves it along.
+  Click the ruler to move it.
+- **A melody grows** to 2, 4 or 8 bars for pasted notes. If that isn't enough,
+  nothing is pasted. Notes are never squeezed in.
+- **Clips** go to the playlist's cursor, on the tracks they came from. If anything
+  is in the way, the whole group moves on to the next place it fits.
+- **In another project**, clips bring their patterns, unless the same one is
+  there already, and tracks are added if there are too few.
+
 ## Files
 
 ```
@@ -46,6 +62,9 @@ src/history/
   history.ts            Undo and redo (pure)
   editLabels.ts         Names of steps, and which quick edits join
   useProjectHistory.ts  The project as React state, grouping by pointer
+src/clipboard/
+  clipboard.ts          What is kept, and the edits that put it back (pure)
+  clipboardCommands.ts  Copy, Cut, Paste, Duplicate notes, Select all
 src/commands/
   shortcuts.ts          Matching and writing shortcuts (pure)
   commands.ts           The Command type, menu items, the Help list

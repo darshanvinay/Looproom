@@ -8,6 +8,8 @@ import { inPane, menuItem, shortcutList, type Command, type Pane } from '../comm
 import { isMacPlatform } from '../commands/shortcuts';
 import { useShortcuts } from '../commands/useShortcuts';
 import { useProjectHistory } from '../history/useProjectHistory';
+import type { Clipboard } from '../clipboard/clipboard';
+import { clipboardCommands } from '../clipboard/clipboardCommands';
 import type { AssetLibrary } from '../assets/assetLibrary';
 import { filesFromDrop } from '../assets/importFiles';
 import { useAssets } from '../assets/useAssets';
@@ -57,7 +59,7 @@ const HINTS: Record<EditorId | 'playlist', string> = {
 const MOUSE_TIPS = [['Shift-click', 'Select several clips or notes']] as const;
 
 const MAC = isMacPlatform();
-const EDIT_MENU = ['undo', 'redo', 'duplicateClips', 'deleteClips', 'deleteNotes', 'loopSelection'];
+const EDIT_MENU = ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', 'duplicateClips', 'duplicateNotes', 'deleteClips', 'deleteNotes', 'loopSelection'];
 
 const EDITOR_HEIGHTS: Record<EditorId, number> = { pianoRoll: 420, channelRack: 260, mixer: 360 };
 const EDITOR_FOR: Record<TrackSource, 'channelRack' | 'pianoRoll'> = { drums: 'channelRack', melody: 'pianoRoll' };
@@ -94,6 +96,7 @@ interface WorkspaceProps {
   store: ProjectStore;
   /** The user's imported sounds. */
   assetLibrary: AssetLibrary;
+  clipboard: Clipboard;
   /** What to start with. Read once, on mount. */
   opened: OpenedProject;
   /** Work on another project instead. Expects a fresh workspace for it, so nothing is left from this one. */
@@ -101,7 +104,7 @@ interface WorkspaceProps {
 }
 
 /** Owns the open project. The playlist is always there; one editor at a time opens under it. */
-export function Workspace({ engine, store, assetLibrary, opened, onOpenProject }: WorkspaceProps) {
+export function Workspace({ engine, store, assetLibrary, clipboard, opened, onOpenProject }: WorkspaceProps) {
   const history = useProjectHistory(opened.project);
   const { project, dispatch } = history;
   useProjectSync(engine, project);
@@ -254,7 +257,16 @@ export function Workspace({ engine, store, assetLibrary, opened, onOpenProject }
 
   const pane: Pane = activePane === 'editor' && editor ? editor : 'playlist';
   const { hasSelection } = clipCommands;
+  const [message, setMessage] = useState<string | null>(null);
+  useEffect(() => {
+    if (message === null) return;
+    const timer = setTimeout(() => setMessage(null), 6000);
+    return () => clearTimeout(timer);
+  }, [message]);
+  const editing = clipboardCommands({ clipboard, project, projectId: info.id, dispatch, pane, say: setMessage });
   const { selectedIds: selectedNotes } = project.pianoRoll;
+  const canSelect = pane === 'playlist' || pane === 'pianoRoll';
+  const anythingSelected = pane === 'playlist' ? hasSelection : pane === 'pianoRoll' && selectedNotes.length > 0;
   const deselect = () => {
     if (pane === 'playlist') dispatchArrangement({ type: 'select', id: null });
     else if (pane === 'pianoRoll') dispatchPianoRoll({ type: 'select', id: null });
@@ -290,7 +302,19 @@ export function Workspace({ engine, store, assetLibrary, opened, onOpenProject }
       repeats: true,
       run: history.redo,
     },
+    { id: 'cut', label: 'Cut', shortcuts: ['mod+x'], enabled: anythingSelected, run: editing.cut },
+    { id: 'copy', label: 'Copy', shortcuts: ['mod+c'], enabled: anythingSelected, run: () => void editing.copy() },
+    { id: 'paste', label: 'Paste', shortcuts: ['mod+v'], enabled: canSelect, repeats: true, run: editing.paste },
+    { id: 'selectAll', label: 'Select all', shortcuts: ['mod+a'], enabled: canSelect, run: editing.selectAll },
     { id: 'duplicateClips', label: 'Duplicate clips', shortcuts: ['mod+d'], pane: 'playlist', enabled: hasSelection, run: clipCommands.duplicate },
+    {
+      id: 'duplicateNotes',
+      label: 'Duplicate notes',
+      shortcuts: ['mod+d'],
+      pane: 'pianoRoll',
+      enabled: selectedNotes.length > 0,
+      run: editing.duplicateNotes,
+    },
     {
       id: 'deleteClips',
       label: 'Delete clips',
@@ -502,7 +526,7 @@ export function Workspace({ engine, store, assetLibrary, opened, onOpenProject }
             </p>
           )}
           <p aria-live="polite" className="text-ink">
-            {notice}
+            {message ?? notice}
           </p>
           <p className={autosaveStatus === 'failed' ? 'text-red-300' : ''}>{AUTOSAVE_LABELS[autosaveStatus]}</p>
         </div>

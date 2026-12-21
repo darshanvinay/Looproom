@@ -5,7 +5,8 @@ import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-l
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AssetLibrary } from '../assets/assetLibrary';
 import { createMemoryAssetStore, wavFile } from '../assets/testing/memoryAssetStore';
-import type { LoopRange, PlaybackMode, Song } from '../engine';
+import { createClipboard } from '../clipboard/clipboard';
+import type { LoopRange, Pattern, PlaybackMode, Song } from '../engine';
 import { CELL_WIDTH, topOfPitch } from '../pianoRoll/geometry';
 import { serializeProject } from './persistence/projectDocument';
 import { openLastProject, type OpenedProject } from './persistence/projectLibrary';
@@ -70,6 +71,7 @@ async function open() {
   engine = createFakeEngine();
   const first = await openLastProject(store);
   const assetLibrary = new AssetLibrary(assetStore, {});
+  const clipboard = createClipboard();
   function Host() {
     const [[opened, visit], setOpened] = useState<[OpenedProject, number]>([first, 0]);
     return (
@@ -78,6 +80,7 @@ async function open() {
         engine={engine as unknown as WorkspaceEngine}
         store={store}
         assetLibrary={assetLibrary}
+        clipboard={clipboard}
         opened={opened}
         onOpenProject={(next) => setOpened([next, visit + 1])}
       />
@@ -547,6 +550,66 @@ describe('Workspace', () => {
         expect(key('s', { ctrlKey: true })).toBe(false); // default prevented
       });
       screen.getByRole('dialog', { name: 'Save project' });
+    });
+
+    it('copies, cuts and pastes notes with their timing and pitch', () => {
+      click('Piano roll');
+      drawNote(0);
+      drawNote(6);
+      const labels = () => noteEls().map((el) => el.getAttribute('aria-label')!.replace(/,.*/, ''));
+      key('a', { ctrlKey: true });
+      key('c', { ctrlKey: true });
+      key('v', { ctrlKey: true });
+      expect(labels()).toEqual(['C4 at 1.1.1', 'C4 at 1.2.3', 'C4 at 1.3.1', 'C4 at 1.4.3']);
+      key('v', { ctrlKey: true }); // carries on after the last ones
+      expect(labels().slice(4)).toEqual(['C4 at 2.1.1', 'C4 at 2.2.3']);
+      undo();
+      undo();
+      fireEvent.pointerDown(screen.getByTestId('note-ruler'), { button: 0, clientX: 16 * CELL_WIDTH });
+      fireEvent.pointerUp(screen.getByTestId('note-ruler'));
+      key('v', { ctrlKey: true });
+      expect(labels().slice(2)).toEqual(['C4 at 2.1.1', 'C4 at 2.2.3']);
+      key('x', { ctrlKey: true });
+      expect(noteEls()).toHaveLength(2);
+      choose('Edit', /^Undo cut notes/);
+      expect(noteEls()).toHaveLength(4);
+    });
+
+    it('duplicates notes without touching what was copied', () => {
+      click('Add Beat 1 to the playlist');
+      key('c', { ctrlKey: true });
+      click('Piano roll');
+      drawNote(0);
+      key('d', { ctrlKey: true });
+      expect(noteEls()).toHaveLength(2);
+      key('v', { ctrlKey: true });
+      expect(noteEls()).toHaveLength(2);
+      screen.getByText(/^Clips are copied/);
+      press(lane('drums'), 10 * BAR);
+      fireEvent.pointerUp(lane('drums'));
+      key('v', { ctrlKey: true });
+      expect(placed()).toEqual([[0, 16], [16, 16]]); // the next free place after the cursor
+    });
+
+    it('pastes clips at the cursor, in another project too', async () => {
+      click('Channel rack');
+      click('Kick step 1');
+      click('Add Beat 1 to the playlist');
+      press(lane('drums'), 10);
+      fireEvent.pointerUp(lane('drums'));
+      key('c', { ctrlKey: true });
+      fireEvent.pointerDown(screen.getByTestId('bar-ruler'), { button: 0, clientX: 4 * BAR });
+      fireEvent.pointerUp(screen.getByTestId('bar-ruler'));
+      key('v', { ctrlKey: true });
+      expect(placed()).toEqual([[0, 16], [64, 16]]);
+      choose('File', /^New project/);
+      await act(async () => {});
+      await act(async () => click("Don't save"));
+      key('v', { ctrlKey: true });
+      expect(placed()).toEqual([[0, 16]]);
+      expect((engine.song!.tracks[0]!.clips[0]!.content as Pattern).tracks.kick![0]).toBe(true);
+      undo();
+      expect(screen.queryByTitle(/^Click to edit Beat 1 2/)).toBeNull();
     });
 
     it('starts afresh in another project', async () => {

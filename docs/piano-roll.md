@@ -85,4 +85,4 @@ src/pianoRoll/
 
 ## Not built yet
 
-Box/marquee selection, copy/paste, snap settings.
+Box/marquee selection, snap settings.

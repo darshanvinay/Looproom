@@ -13,6 +13,7 @@ const ARRANGEMENT: Partial<Record<ArrangementAction['type'], string>> = {
   resizeClip: 'resize clip',
   duplicateClips: 'duplicate clips',
   deleteClips: 'delete clips',
+  pasteClips: 'paste clips',
   setTrackMix: 'track mix',
   setLoopRange: 'loop range',
   setLoopEnabled: 'loop on or off',
@@ -28,6 +29,7 @@ const PIANO_ROLL: Partial<Record<PianoRollAction['type'], string>> = {
   resizeNotes: 'resize notes',
   setVelocities: 'velocity',
   deleteNotes: 'delete notes',
+  pasteNotes: 'paste notes',
   clear: 'clear notes',
   setBars: 'melody length',
   setInstrument: 'instrument',
@@ -52,6 +54,8 @@ export function labelOf(action: ProjectAction): string {
       return action.copy ? 'duplicate pattern' : 'new pattern';
     case 'addRecording':
       return 'add recording';
+    case 'addCopiedPattern':
+      return 'paste clips';
     case 'openPattern':
       return 'edit';
   }

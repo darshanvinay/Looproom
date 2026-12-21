@@ -8,7 +8,9 @@ import { createInstrument } from '../sounds/sound';
  */
 
 export const STEPS_PER_BAR = 16;
-export const BAR_OPTIONS = [1, 2, 4] as const;
+export const BAR_OPTIONS = [1, 2, 4, 8] as const;
+/** Pasting lengthens a melody up to this. */
+export const MAX_PASTE_BARS = BAR_OPTIONS.at(-1)!;
 /** Visible keyboard range: C2 (36) to C6 (84). */
 export const LOWEST_PITCH = 36;
 export const HIGHEST_PITCH = 84;
@@ -22,6 +24,8 @@ export interface PianoRollState {
   defaultDuration: number;
   /** What plays the clip. */
   instrument: InstrumentConfig;
+  /** Where Paste puts notes, in steps. */
+  cursor: number;
 }
 
 export type PianoRollAction =
@@ -32,6 +36,10 @@ export type PianoRollAction =
   | { type: 'deleteNote'; id: string }
   | { type: 'select'; id: string | null }
   | { type: 'toggleSelect'; id: string }
+  | { type: 'selectMany'; ids: readonly string[] }
+  | { type: 'setCursor'; step: number }
+  /** Adds the notes exactly as they are, lengthening the melody if they need it, and selects them. */
+  | { type: 'pasteNotes'; notes: readonly Note[] }
   /** Move a group by one offset. `origins` are the notes as they were when the drag began. */
   | { type: 'moveNotes'; origins: readonly Note[]; deltaStep: number; deltaPitch: number }
   /** Lengthen or shorten a group by one offset. The first origin is the note being dragged. */
@@ -56,6 +64,7 @@ export function createInitialPianoRoll(bars = 2): PianoRollState {
     selectedIds: [],
     defaultDuration: 2,
     instrument: createInstrument('instrument-1'),
+    cursor: 0,
   };
 }
 
@@ -174,6 +183,17 @@ export function pianoRollReducer(state: PianoRollState, action: PianoRollAction)
         : [...state.selectedIds, action.id];
       return { ...state, selectedIds };
     }
+    case 'selectMany':
+      return { ...state, selectedIds: state.clip.notes.filter((n) => action.ids.includes(n.id)).map((n) => n.id) };
+    case 'setCursor':
+      return { ...state, cursor: clamp(action.step, 0, MAX_PASTE_BARS * STEPS_PER_BAR) };
+    case 'pasteNotes': {
+      const end = Math.max(...action.notes.map((n) => n.start + n.duration));
+      const bars = [length / STEPS_PER_BAR, ...BAR_OPTIONS].find((b) => b * STEPS_PER_BAR >= Math.max(end, length));
+      if (action.notes.length === 0 || bars === undefined) return state;
+      const clip = { length: bars * STEPS_PER_BAR, notes: [...state.clip.notes, ...action.notes] };
+      return { ...state, clip, selectedIds: action.notes.map((n) => n.id) };
+    }
     case 'moveNotes': {
       const origins = action.origins.filter((o) => state.clip.notes.some((n) => n.id === o.id));
       if (origins.length === 0) return state;
@@ -212,7 +232,7 @@ export function pianoRollReducer(state: PianoRollState, action: PianoRollAction)
         .filter((n) => n.start < newLength)
         .map((n) => ({ ...n, duration: Math.min(n.duration, newLength - n.start) }));
       const selectedIds = state.selectedIds.filter((id) => notes.some((n) => n.id === id));
-      return { ...state, clip: { length: newLength, notes }, selectedIds };
+      return { ...state, clip: { length: newLength, notes }, selectedIds, cursor: Math.min(state.cursor, newLength) };
     }
     case 'setInstrument':
       return { ...state, instrument: { ...fitInstrument(action.instrument), id: state.instrument.id } };

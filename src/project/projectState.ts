@@ -67,7 +67,9 @@ export type ProjectAction =
   | { type: 'openPattern'; id: string }
   /** Add a pattern and open it: a copy of the open one, or an empty one of the same length. */
   | { type: 'addPattern'; id: string; source: TrackSource; copy: boolean }
-  | { type: 'addRecording'; id: string; name: string; content: Recording };
+  | { type: 'addRecording'; id: string; name: string; content: Recording }
+  /** A pattern copied from another project. It isn't opened. */
+  | { type: 'addCopiedPattern'; pattern: LibraryPattern };
 
 const BASE_NAMES: Record<TrackSource, string> = { drums: 'Beat', melody: 'Melody' };
 
@@ -98,7 +100,7 @@ function openPattern(state: ProjectState, pattern: LibraryPattern): ProjectState
   const openPatternIds = { ...state.openPatternIds, [pattern.source]: pattern.id };
   return pattern.source === 'drums'
     ? { ...state, openPatternIds, sequencer: { ...state.sequencer, pattern: pattern.content } }
-    : { ...state, openPatternIds, pianoRoll: { ...state.pianoRoll, clip: pattern.content, instrument: pattern.instrument, selectedIds: [] } };
+    : { ...state, openPatternIds, pianoRoll: { ...state.pianoRoll, clip: pattern.content, instrument: pattern.instrument, selectedIds: [], cursor: 0 } };
 }
 
 export function projectReducer(state: ProjectState, action: ProjectAction): ProjectState {
@@ -134,6 +136,12 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       const { id, name, content } = action;
       if (state.patterns.some((p) => p.id === id)) return state;
       return { ...state, patterns: [...state.patterns, { id, name, source: 'audio', content }] };
+    }
+    case 'addCopiedPattern': {
+      const { pattern } = action;
+      if (state.patterns.some((p) => p.id === pattern.id)) return state;
+      const added = pattern.source === 'melody' ? { ...pattern, instrument: { ...pattern.instrument, id: `instrument-${pattern.id}` } } : pattern;
+      return { ...state, patterns: [...state.patterns, added] };
     }
     case 'addPattern': {
       if (state.patterns.some((p) => p.id === action.id)) return state;

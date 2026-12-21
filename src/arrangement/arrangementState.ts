@@ -55,6 +55,9 @@ export type ArrangementAction =
   | { type: 'deleteClips'; ids: readonly string[] }
   | { type: 'select'; id: string | null }
   | { type: 'toggleSelect'; id: string }
+  | { type: 'selectMany'; ids: readonly string[] }
+  /** All of them where they are, or together at the first later place where the whole group fits. Selects them. */
+  | { type: 'pasteClips'; clips: readonly ArrangementClip[] }
   | { type: 'setTrackMix'; trackId: string; mix: Partial<TrackMix> }
   | { type: 'setLoopRange'; start: number; end: number }
   | { type: 'setLoopEnabled'; enabled: boolean }
@@ -168,6 +171,14 @@ function firstFreeShift(moving: readonly ArrangementClip[], others: readonly Arr
   }
 }
 
+/** Adds clips at least `shift` steps further on, keeping their spacing. Unchanged if they don't fit on the timeline. */
+function addGroup(state: ArrangementState, group: readonly ArrangementClip[], shift: number): ArrangementState {
+  const by = firstFreeShift(group, state.clips, shift);
+  const placed = group.map((c) => ({ ...c, start: c.start + by }));
+  if (arrangementEnd(placed) > MAX_STEPS) return state;
+  return { ...state, clips: [...state.clips, ...placed], selectedIds: placed.map((c) => c.id) };
+}
+
 /** An extra melody track with nothing on it. */
 export function canRemoveTrack({ tracks, clips }: Pick<ArrangementState, 'tracks' | 'clips'>, id: string): boolean {
   const melodies = tracks.filter((t) => t.source === 'melody');
@@ -241,11 +252,11 @@ export function arrangementReducer(state: ArrangementState, action: ArrangementA
       });
       if (copies.length === 0) return state;
       // Right after the originals, or the first place the whole group fits.
-      const span = arrangementEnd(copies) - Math.min(...copies.map((c) => c.start));
-      const shift = firstFreeShift(copies, state.clips, span);
-      const placed = copies.map((c) => ({ ...c, start: c.start + shift }));
-      if (arrangementEnd(placed) > MAX_STEPS) return state;
-      return { ...state, clips: [...state.clips, ...placed], selectedIds: placed.map((c) => c.id) };
+      return addGroup(state, copies, arrangementEnd(copies) - Math.min(...copies.map((c) => c.start)));
+    }
+    case 'pasteClips': {
+      const known = action.clips.every((c) => state.tracks.some((t) => t.id === c.trackId) && !state.clips.some((o) => o.id === c.id));
+      return known && action.clips.length > 0 ? addGroup(state, action.clips, 0) : state;
     }
     case 'deleteClips': {
       const clips = state.clips.filter((c) => !action.ids.includes(c.id));
@@ -263,6 +274,8 @@ export function arrangementReducer(state: ArrangementState, action: ArrangementA
         : [...state.selectedIds, action.id];
       return { ...state, selectedIds };
     }
+    case 'selectMany':
+      return { ...state, selectedIds: state.clips.filter((c) => action.ids.includes(c.id)).map((c) => c.id) };
     case 'setTrackMix': {
       const { mix } = action;
       if (mix.volume !== undefined && !Number.isFinite(mix.volume)) return state;

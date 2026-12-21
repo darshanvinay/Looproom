@@ -381,11 +381,26 @@ export function PianoRoll({
           {/* Ruler */}
           <div className="sticky top-0 z-30 flex bg-lcd" style={{ height: RULER_HEIGHT }}>
             <div className="sticky left-0 z-10 shrink-0 bg-lcd" style={{ width: KEYBOARD_WIDTH }} />
-            <div className="relative border-b border-edge" style={{ width: gridWidth, ...gridLines }}>
+            <div
+              data-testid="note-ruler"
+              title="Click to choose where Paste puts notes"
+              className="relative cursor-pointer border-b border-edge select-none"
+              style={{ width: gridWidth, ...gridLines }}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                const beat = Math.round(stepAtX(relative(e).x, clip.length) / STEPS_PER_BEAT);
+                dispatch({ type: 'setCursor', step: beat * STEPS_PER_BEAT });
+              }}
+            >
+              <span
+                data-testid="paste-marker"
+                className="pointer-events-none absolute bottom-0 -ml-[5px] h-0 w-0 border-x-[5px] border-t-[8px] border-x-transparent border-t-accent"
+                style={{ left: Math.min(state.cursor, clip.length) * CELL_WIDTH }}
+              />
               {beats.map((step) => (
                 <span
                   key={step}
-                  className={`absolute top-1 pl-1 font-lcd text-[13px] leading-none ${step % STEPS_PER_BAR === 0 ? 'text-ink' : 'text-quiet'}`}
+                  className={`pointer-events-none absolute top-1 pl-1.5 font-lcd text-[13px] leading-none ${step % STEPS_PER_BAR === 0 ? 'text-ink' : 'text-quiet'}`}
                   style={{ left: step * CELL_WIDTH }}
                 >
                   {beatLabel(step)}
