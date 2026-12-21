@@ -3,6 +3,11 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LoopRange, PlaybackMode, Song } from '../engine';
 import { CELL_WIDTH, topOfPitch } from '../pianoRoll/geometry';
+import { serializeProject } from './persistence/projectDocument';
+import { restoreProject } from './persistence/projectStorage';
+import { createMemoryStore } from './persistence/testing/memoryStore';
+import { AUTOSAVE_DELAY_MS } from './persistence/useProjectPersistence';
+import { createInitialProject, projectReducer } from './projectState';
 import { Workspace, type WorkspaceEngine } from './Workspace';
 
 /** The user's path through the app, with a stand-in engine that records what it is told. */
@@ -44,11 +49,23 @@ function createFakeEngine() {
 }
 
 let engine: ReturnType<typeof createFakeEngine>;
-beforeEach(() => {
+let store: ReturnType<typeof createMemoryStore>;
+
+/** Open the app on whatever is in the store, as a page load does. */
+async function open() {
   engine = createFakeEngine();
-  render(<Workspace engine={engine as unknown as WorkspaceEngine} />);
+  const restored = await restoreProject(store);
+  render(<Workspace engine={engine as unknown as WorkspaceEngine} store={store} restored={restored} />);
+}
+beforeEach(async () => {
+  store = createMemoryStore();
+  await open();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const BAR = 96; // default zoom; jsdom rects are all at (0, 0)
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
@@ -237,5 +254,125 @@ describe('Workspace', () => {
     await act(async () => click(/play/i));
     click('Arrangement');
     expect(engine.isPlaying).toBe(false);
+  });
+
+  describe('persistence', () => {
+    const setBpm = (bpm: number) => fireEvent.change(screen.getByRole('spinbutton'), { target: { value: String(bpm) } });
+    const settle = () => act(async () => {});
+    const kickIsOn = () => button('Kick step 1').getAttribute('aria-pressed');
+    const refresh = async () => {
+      window.dispatchEvent(new Event('pagehide'));
+      cleanup();
+      await open();
+    };
+
+    it('brings the song back after a refresh, even right after an edit', async () => {
+      click('Kick step 1');
+      setBpm(93);
+      click('Arrangement');
+      click('Add Drums clip');
+      click('Mute Melody');
+      drag(screen.getByTestId('loop-lane'), 5 * BAR + 5, 7 * BAR - 5);
+      await refresh();
+      expect(kickIsOn()).toBe('true');
+      expect(engine.bpm).toBe(93);
+      expect(engine.loop).toEqual({ start: 80, end: 112 });
+      expect(placed()).toEqual([[0, 16]]);
+      expect(engine.song!.tracks[1]).toMatchObject({ muted: true });
+    });
+
+    it('writes once after a burst of edits, and not for a selection', async () => {
+      vi.useFakeTimers();
+      click('Arrangement');
+      click('Add Drums clip');
+      setBpm(90);
+      setBpm(95);
+      expect(store.write).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS));
+      expect(store.write).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Changes autosaved')).toBeTruthy();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      await act(() => vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS));
+      expect(store.write).toHaveBeenCalledTimes(1);
+    });
+
+    it('says when autosave fails, and tries again when the page closes', async () => {
+      vi.useFakeTimers();
+      store.write.mockRejectedValueOnce(new Error('full'));
+      setBpm(90);
+      await act(() => vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS));
+      expect(screen.getByText('Autosave failed')).toBeTruthy();
+      window.dispatchEvent(new Event('pagehide'));
+      await settle();
+      expect(store.slots.get('autosave')).toContain('"bpm":90');
+      expect(screen.getByText('Changes autosaved')).toBeTruthy();
+    });
+
+    it('goes back to the saved project on Load, once confirmed, and stops playback', async () => {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      setBpm(90);
+      click('Save');
+      await settle();
+      expect(screen.getByText(/^Saved at/)).toBeTruthy();
+      setBpm(140);
+      click('Kick step 1');
+      click('Load');
+      await settle();
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(engine.bpm).toBe(140);
+
+      confirm.mockReturnValue(true);
+      await act(async () => click(/play/i));
+      click('Load');
+      await settle();
+      expect(engine.bpm).toBe(90);
+      expect(kickIsOn()).toBe('false');
+      expect(engine.isPlaying).toBe(false);
+      expect(button(/play/i)).toHaveProperty('disabled', false);
+    });
+
+    it('does not ask before loading when nothing would be lost', async () => {
+      const confirm = vi.spyOn(window, 'confirm');
+      const grid = screen.getByTestId('note-grid');
+      fireEvent.pointerDown(grid, { button: 0, clientX: 2, clientY: topOfPitch(60) + 2 });
+      fireEvent.pointerUp(grid);
+      click('Save');
+      await settle();
+      click('Load');
+      await settle();
+      expect(confirm).not.toHaveBeenCalled();
+      expect(screen.getByText('Loaded your saved project')).toBeTruthy();
+    });
+
+    it('keeps the current song when there is nothing usable to load', async () => {
+      setBpm(90);
+      click('Load');
+      await settle();
+      expect(screen.getByText('There is no saved project yet.')).toBeTruthy();
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      store.slots.set('saved', '{oops');
+      click('Load');
+      await settle();
+      expect(screen.getByText(/could not be read/)).toBeTruthy();
+      expect(engine.bpm).toBe(90);
+    });
+
+    it('reports a failed Save', async () => {
+      store.write.mockRejectedValueOnce(new Error('full'));
+      click('Save');
+      await settle();
+      expect(screen.getByText(/^Could not save/)).toBeTruthy();
+    });
+
+    it('opens the last manual save when the autosave is unreadable', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const project = projectReducer(createInitialProject(), { type: 'sequencer', action: { type: 'setBpm', bpm: 77 } });
+      cleanup();
+      store.slots.set('saved', serializeProject(project));
+      store.slots.set('autosave', 'garbage');
+      await open();
+      expect(engine.bpm).toBe(77);
+      expect(screen.getByText(/Opened your last saved project/)).toBeTruthy();
+    });
   });
 });

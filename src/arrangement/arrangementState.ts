@@ -64,7 +64,7 @@ export const SNAP_OPTIONS = [
 /** Bar widths the zoom buttons step through. */
 export const ZOOM_LEVELS = [24, 32, 48, 64, 96, 128, 192, 256, 384] as const;
 export const MAX_BARS = 500;
-const MAX_STEPS = MAX_BARS * STEPS_PER_BAR;
+export const MAX_STEPS = MAX_BARS * STEPS_PER_BAR;
 
 /** The tracks a project starts with. Another instrument is another entry here plus its engine source. */
 export const DEFAULT_TRACKS: readonly ArrangementTrack[] = [

@@ -3,11 +3,11 @@
 A browser-based digital audio workstation, built with React, TypeScript, Vite,
 Tailwind CSS and the Web Audio API.
 
-**Status:** milestone 4, a multitrack arrangement timeline for turning drum
-patterns (milestone 2) and piano roll melodies (milestone 3) into songs, on top
-of the milestone 1 audio engine. See [docs/audio-engine.md](docs/audio-engine.md),
-[docs/sequencer.md](docs/sequencer.md), [docs/piano-roll.md](docs/piano-roll.md)
-and [docs/arrangement.md](docs/arrangement.md).
+**Status:** milestone 5, projects that save and autosave in the browser, on top
+of the arrangement timeline (milestone 4), piano roll (milestone 3), drum
+sequencer (milestone 2) and audio engine (milestone 1). See [docs/audio-engine.md](docs/audio-engine.md),
+[docs/sequencer.md](docs/sequencer.md), [docs/piano-roll.md](docs/piano-roll.md),
+[docs/arrangement.md](docs/arrangement.md) and [docs/persistence.md](docs/persistence.md).
 
 ## Getting started
 

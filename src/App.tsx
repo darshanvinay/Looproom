@@ -1,12 +1,25 @@
 import { useEffect, useState } from 'react';
 import { AudioEngine } from './engine';
 import { INSTRUMENTS, STEPS_PER_BEAT } from './sequencer/instruments';
+import { createLocalProjectStore } from './project/persistence/projectStore';
+import { restoreProject, type RestoredProject } from './project/persistence/projectStorage';
 import { Workspace } from './project/Workspace';
 import { DEFAULT_BPM } from './sequencer/sequencerState';
+
+const store = createLocalProjectStore();
 
 export function App() {
   const [engine, setEngine] = useState<AudioEngine | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [restored, setRestored] = useState<RestoredProject | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    void restoreProject(store).then((result) => {
+      if (current) setRestored(result);
+    });
+    return () => void (current = false);
+  }, []);
 
   // One engine per mount; cleanup disposes it and closes the AudioContext.
   useEffect(() => {
@@ -27,7 +40,7 @@ export function App() {
         <p className="text-neutral-500">Program a beat, draw a melody, arrange a song · Space to play/stop</p>
       </header>
       {loadError && <p className="rounded-md bg-red-950 px-3 py-2 text-red-300">{loadError}</p>}
-      {engine && <Workspace engine={engine} />}
+      {engine && restored && <Workspace engine={engine} store={store} restored={restored} />}
     </main>
   );
 }

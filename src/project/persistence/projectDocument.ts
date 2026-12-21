@@ -1,0 +1,290 @@
+import { MAX_BPM, MAX_VELOCITY, MIN_BPM, type MelodyClip, type Note, type Pattern, type TrackSource } from '../../engine';
+import {
+  MAX_STEPS,
+  SNAP_OPTIONS,
+  ZOOM_LEVELS,
+  createInitialArrangement,
+  type ArrangementClip,
+  type ArrangementState,
+  type ArrangementTrack,
+} from '../../arrangement/arrangementState';
+import { HIGHEST_PITCH, LOWEST_PITCH, createInitialPianoRoll } from '../../pianoRoll/pianoRollState';
+import { INSTRUMENTS } from '../../sequencer/instruments';
+import { DEFAULT_VOLUME } from '../../sequencer/sequencerState';
+import type { LibraryPattern, ProjectState } from '../projectState';
+
+/**
+ * The saved form of a project, separate from the in-memory `ProjectState` so
+ * either can change without breaking the other. Pure functions: no storage,
+ * no React.
+ *
+ * Each pattern is stored once, in the library. What the editors show is
+ * derived from it on load. Selections aren't saved.
+ */
+export const PROJECT_FORMAT = 'looproom-project';
+export const PROJECT_VERSION = 1;
+
+export interface ProjectDocument {
+  format: typeof PROJECT_FORMAT;
+  version: typeof PROJECT_VERSION;
+  bpm: number;
+  /** Linear volume per drum instrument, 0..1. */
+  instrumentVolumes: Readonly<Record<string, number>>;
+  melodyVolume: number;
+  patterns: readonly LibraryPattern[];
+  arrangement: Pick<ArrangementState, 'tracks' | 'clips' | 'loop'>;
+  /** Where the user was. Not part of the music, so bad values here fall back to defaults. */
+  view: Pick<ArrangementState, 'cursor' | 'snap' | 'barWidth'> & Pick<ProjectState, 'openPatternIds'>;
+}
+
+export type ParseResult = { ok: true; project: ProjectState } | { ok: false; reason: string };
+
+export function toDocument(project: ProjectState): ProjectDocument {
+  const { tracks, clips, loop, cursor, snap, barWidth } = project.arrangement;
+  return {
+    format: PROJECT_FORMAT,
+    version: PROJECT_VERSION,
+    bpm: project.sequencer.bpm,
+    instrumentVolumes: project.sequencer.volumes,
+    melodyVolume: project.pianoRoll.volume,
+    patterns: project.patterns,
+    arrangement: { tracks, clips, loop },
+    view: { openPatternIds: project.openPatternIds, cursor, snap, barWidth },
+  };
+}
+
+export function serializeProject(project: ProjectState): string {
+  return JSON.stringify(toDocument(project));
+}
+
+/** Same music, ignoring view settings such as zoom. */
+export function hasSameContent(a: ProjectState, b: ProjectState): boolean {
+  // Reading a project back puts its fields in a fixed order, which makes the text comparable.
+  const content = (project: ProjectState) => {
+    const result = deserializeProject(serializeProject(project));
+    return JSON.stringify({ ...toDocument(result.ok ? result.project : project), view: null });
+  };
+  return content(a) === content(b);
+}
+
+/** Never throws: anything that isn't a complete, valid project comes back as `ok: false`. */
+export function deserializeProject(text: string): ParseResult {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return { ok: false, reason: 'not valid JSON' };
+  }
+  try {
+    return { ok: true, project: readDocument(data) };
+  } catch (error) {
+    if (error instanceof InvalidDocument) return { ok: false, reason: error.message };
+    throw error;
+  }
+}
+
+// ── Reading ──────────────────────────────────────────────────────────
+
+class InvalidDocument extends Error {}
+
+function fail(message: string): never {
+  throw new InvalidDocument(message);
+}
+
+type Fields = Readonly<Record<string, unknown>>;
+
+function object(value: unknown, path: string): Fields {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) fail(`${path} is not an object`);
+  return value as Fields;
+}
+
+function list(value: unknown, path: string): readonly unknown[] {
+  return Array.isArray(value) ? value : fail(`${path} is not a list`);
+}
+
+function text(value: unknown, path: string): string {
+  return typeof value === 'string' && value !== '' ? value : fail(`${path} is not text`);
+}
+
+function bool(value: unknown, path: string): boolean {
+  return typeof value === 'boolean' ? value : fail(`${path} is not true or false`);
+}
+
+function number(value: unknown, path: string, min: number, max: number): number {
+  return typeof value === 'number' && value >= min && value <= max ? value : fail(`${path} is not from ${min} to ${max}`);
+}
+
+function whole(value: unknown, path: string, min: number, max: number): number {
+  return Number.isInteger(value) ? number(value, path, min, max) : fail(`${path} is not a whole number`);
+}
+
+function source(value: unknown, path: string): TrackSource {
+  return value === 'drums' || value === 'melody' ? value : fail(`${path} is not a known kind`);
+}
+
+function uniqueIds(items: readonly { id: string }[], path: string): void {
+  if (new Set(items.map((i) => i.id)).size !== items.length) fail(`${path} has duplicate ids`);
+}
+
+function readDocument(data: unknown): ProjectState {
+  const doc = object(data, 'project');
+  if (doc.format !== PROJECT_FORMAT) fail('not a Looproom project');
+  // When the format changes: bump PROJECT_VERSION and upgrade older documents here, before reading them.
+  if (doc.version !== PROJECT_VERSION) fail(`unsupported version ${String(doc.version)}`);
+
+  const bpm = whole(doc.bpm, 'bpm', MIN_BPM, MAX_BPM);
+  const savedVolumes = object(doc.instrumentVolumes, 'instrumentVolumes');
+  const volumes = Object.fromEntries(
+    // An instrument added after the project was saved starts at its default.
+    INSTRUMENTS.map(({ id }) => [
+      id,
+      savedVolumes[id] === undefined ? DEFAULT_VOLUME : number(savedVolumes[id], `instrumentVolumes.${id}`, 0, 1),
+    ]),
+  );
+  const melodyVolume = number(doc.melodyVolume, 'melodyVolume', 0, 1);
+
+  const patterns = list(doc.patterns, 'patterns').map((p, i) => readPattern(p, `patterns[${i}]`));
+  uniqueIds(patterns, 'patterns');
+
+  const saved = object(doc.arrangement, 'arrangement');
+  const tracks = readTracks(saved.tracks);
+  const clips = readClips(saved.clips, tracks, patterns);
+  const loop = readLoop(saved.loop);
+
+  // Bad view settings are not worth losing a song over.
+  const view = isObject(doc.view) ? doc.view : {};
+  const openIds = isObject(view.openPatternIds) ? view.openPatternIds : {};
+  const drums = patterns.filter((p) => p.source === 'drums');
+  const melodies = patterns.filter((p) => p.source === 'melody');
+  const openDrums = drums.find((p) => p.id === openIds.drums) ?? drums[0] ?? fail('there is no drum pattern');
+  const openMelody = melodies.find((p) => p.id === openIds.melody) ?? melodies[0] ?? fail('there is no melody');
+  const defaults = createInitialArrangement();
+
+  return {
+    patterns,
+    openPatternIds: { drums: openDrums.id, melody: openMelody.id },
+    // The editors share their pattern object with the library, as projectReducer expects.
+    sequencer: { pattern: openDrums.content, bpm, volumes },
+    pianoRoll: { ...createInitialPianoRoll(), clip: openMelody.content, volume: melodyVolume },
+    arrangement: {
+      ...defaults,
+      tracks,
+      clips,
+      loop,
+      cursor: Number.isInteger(view.cursor) ? inRange(view.cursor, 0, MAX_STEPS, defaults.cursor) : defaults.cursor,
+      snap: SNAP_OPTIONS.find((o) => o.steps === view.snap)?.steps ?? defaults.snap,
+      barWidth: inRange(view.barWidth, ZOOM_LEVELS[0], ZOOM_LEVELS.at(-1)!, defaults.barWidth),
+    },
+  };
+}
+
+function isObject(value: unknown): value is Fields {
+  return typeof value === 'object' && value !== null;
+}
+
+function inRange(value: unknown, min: number, max: number, fallback: number): number {
+  return typeof value === 'number' && value >= min && value <= max ? value : fallback;
+}
+
+function readPattern(value: unknown, path: string): LibraryPattern {
+  const saved = object(value, path);
+  const base = { id: text(saved.id, `${path}.id`), name: text(saved.name, `${path}.name`) };
+  const content = object(saved.content, `${path}.content`);
+  return source(saved.source, `${path}.source`) === 'drums'
+    ? { ...base, source: 'drums', content: readDrums(content, path) }
+    : { ...base, source: 'melody', content: readMelody(content, path) };
+}
+
+function readDrums(content: Fields, path: string): Pattern {
+  const length = whole(content.length, `${path}.length`, 1, MAX_STEPS);
+  const saved = object(content.tracks, `${path}.tracks`);
+  const tracks: Record<string, boolean[]> = {};
+  for (const { id } of INSTRUMENTS) {
+    const row = saved[id];
+    if (row === undefined) {
+      tracks[id] = Array.from({ length }, () => false); // instrument added since
+      continue;
+    }
+    tracks[id] = list(row, `${path}.${id}`).map((step, i) => bool(step, `${path}.${id}[${i}]`));
+    if (tracks[id].length !== length) fail(`${path}.${id} does not have ${length} steps`);
+  }
+  return { length, tracks };
+}
+
+function readMelody(content: Fields, path: string): MelodyClip {
+  const length = whole(content.length, `${path}.length`, 1, MAX_STEPS);
+  const notes = list(content.notes, `${path}.notes`).map((value, i): Note => {
+    const at = `${path}.notes[${i}]`;
+    const note = object(value, at);
+    const start = whole(note.start, `${at}.start`, 0, length - 1);
+    return {
+      id: text(note.id, `${at}.id`),
+      pitch: whole(note.pitch, `${at}.pitch`, LOWEST_PITCH, HIGHEST_PITCH),
+      start,
+      duration: whole(note.duration, `${at}.duration`, 1, length - start),
+      velocity: whole(note.velocity, `${at}.velocity`, 1, MAX_VELOCITY),
+    };
+  });
+  uniqueIds(notes, `${path}.notes`);
+  return { length, notes };
+}
+
+function readTracks(value: unknown): ArrangementTrack[] {
+  const tracks = list(value, 'tracks').map((item, i): ArrangementTrack => {
+    const path = `tracks[${i}]`;
+    const track = object(item, path);
+    return {
+      id: text(track.id, `${path}.id`),
+      name: text(track.name, `${path}.name`),
+      source: source(track.source, `${path}.source`),
+      muted: bool(track.muted, `${path}.muted`),
+      soloed: bool(track.soloed, `${path}.soloed`),
+      volume: number(track.volume, `${path}.volume`, 0, 1),
+    };
+  });
+  uniqueIds(tracks, 'tracks');
+  // The engine has one bus per source.
+  if (tracks.length !== 2 || tracks[0]!.source === tracks[1]!.source) fail('tracks are not one drum and one melody track');
+  return tracks;
+}
+
+function readClips(
+  value: unknown,
+  tracks: readonly ArrangementTrack[],
+  patterns: readonly LibraryPattern[],
+): ArrangementClip[] {
+  const clips = list(value, 'clips').map((item, i): ArrangementClip => {
+    const path = `clips[${i}]`;
+    const clip = object(item, path);
+    const track = tracks.find((t) => t.id === clip.trackId) ?? fail(`${path} is on a missing track`);
+    const pattern = patterns.find((p) => p.id === clip.patternId) ?? fail(`${path} uses a missing pattern`);
+    if (pattern.source !== track.source) fail(`${path} does not fit its track`);
+    const start = whole(clip.start, `${path}.start`, 0, MAX_STEPS - 1);
+    return {
+      id: text(clip.id, `${path}.id`),
+      trackId: track.id,
+      patternId: pattern.id,
+      start,
+      length: whole(clip.length, `${path}.length`, 1, MAX_STEPS - start),
+    };
+  });
+  uniqueIds(clips, 'clips');
+  for (const track of tracks) {
+    const ordered = clips.filter((c) => c.trackId === track.id).sort((a, b) => a.start - b.start);
+    ordered.forEach((clip, i) => {
+      const next = ordered[i + 1];
+      if (next && next.start < clip.start + clip.length) fail(`clips overlap on ${track.id}`);
+    });
+  }
+  return clips;
+}
+
+function readLoop(value: unknown): ArrangementState['loop'] {
+  const loop = object(value, 'loop');
+  const start = whole(loop.start, 'loop.start', 0, MAX_STEPS - 1);
+  return {
+    enabled: bool(loop.enabled, 'loop.enabled'),
+    start,
+    end: whole(loop.end, 'loop.end', start + 1, MAX_STEPS),
+  };
+}
