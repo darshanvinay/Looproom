@@ -1,4 +1,4 @@
-import type { MelodyClip, Pattern, Song, SongClip } from '../engine';
+import type { MelodySongClip, Pattern, Song, SongClip } from '../engine';
 import type { ArrangementState } from '../arrangement/arrangementState';
 import type { LibraryPattern } from './projectState';
 
@@ -16,12 +16,12 @@ export function buildSong(
     tracks: tracks.map(({ id, source, muted, soloed, volume }) => {
       const mix = { id, muted, soloed, volume };
       const drums: SongClip<Pattern>[] = [];
-      const melody: SongClip<MelodyClip>[] = [];
+      const melody: MelodySongClip[] = [];
       for (const { trackId, patternId, start, length } of clips) {
         const pattern = byId.get(patternId);
         if (trackId !== id || pattern?.source !== source) continue;
         if (pattern.source === 'drums') drums.push({ start, length, content: pattern.content });
-        else melody.push({ start, length, content: pattern.content });
+        else melody.push({ start, length, content: pattern.content, instrument: pattern.instrument });
       }
       return source === 'drums' ? { ...mix, source, clips: drums } : { ...mix, source, clips: melody };
     }),

@@ -1,9 +1,12 @@
 import { AudioContextManager, type ContextState } from './audioContextManager';
 import { Instrument } from './instrument';
+import type { InstrumentConfig } from './instrumentConfig';
 import { Metronome } from './metronome';
 import { createEmptyClip, notesAtStep, type MelodyClip } from './melody';
+import { InstrumentPlayer } from './notePlayer';
 import { PlayheadTracker } from './playhead';
 import { instrumentsAtStep, type InstrumentId, type Pattern } from './pattern';
+import { DEFAULT_PRESET } from './presets';
 import { SampleLibrary, type AssetReader } from './sampleLibrary';
 import { LookaheadScheduler } from './scheduler';
 import {
@@ -14,7 +17,6 @@ import {
   type LoopRange,
   type Song,
 } from './song';
-import { Synth } from './synth';
 import { createDefaultTicker, type Ticker } from './ticker';
 import { clampBpm, secondsPerStep } from './timing';
 import { TrackBus } from './trackBus';
@@ -56,6 +58,19 @@ export interface AudioEngineOptions {
  */
 export const START_DELAY_SECONDS = 0.05;
 
+/** Length of a note whose key was let go before audio had even started. */
+const TAP_SECONDS = 0.15;
+
+/** Until setMelodyInstrument() is called. */
+const DEFAULT_INSTRUMENT: InstrumentConfig = {
+  id: 'default',
+  name: DEFAULT_PRESET.name,
+  volume: 1,
+  type: 'synth',
+  presetId: DEFAULT_PRESET.id,
+  settings: DEFAULT_PRESET.settings,
+};
+
 /**
  * What Play plays: the current drum pattern and melody looping together, or
  * the song arrangement from start to end.
@@ -74,9 +89,13 @@ export class AudioEngine {
   private readonly previews: VoiceSet;
   private readonly drumsBus: TrackBus;
   /** Plays the open melody in pattern mode, and previews. Not affected by any track's mix. */
-  private readonly synth: Synth;
-  /** One synth and bus per melody track in the song, by track id. */
-  private readonly melodyTracks = new Map<string, { synth: Synth; bus: TrackBus }>();
+  private readonly melodyPlayer: InstrumentPlayer;
+  /** For hearing an instrument before choosing it. Created on first use. */
+  private auditionPlayer: InstrumentPlayer | null = null;
+  /** Per melody track in the song, by track id: its bus, and a player for each instrument its clips use, by instrument id. */
+  private readonly melodyTracks = new Map<string, { bus: TrackBus; players: Map<string, InstrumentPlayer> }>();
+  /** Keys held down by hand, by pitch. The value tells one press of a key from the next. */
+  private readonly heldKeys = new Map<number, symbol>();
   private readonly scheduler: LookaheadScheduler;
   private readonly ticker: Ticker;
   private readonly instruments = new Map<InstrumentId, Instrument>();
@@ -117,7 +136,7 @@ export class AudioEngine {
     this.previews = new VoiceSet(this.context, this.master);
     this.metronome = new Metronome(this.context, this.master);
     this.drumsBus = new TrackBus(this.context, this.master);
-    this.synth = new Synth(this.context, this.master);
+    this.melodyPlayer = this.createPlayer(DEFAULT_INSTRUMENT, this.master);
 
     this.ticker = (options.createTicker ?? createDefaultTicker)();
     this.scheduler = new LookaheadScheduler({
@@ -214,9 +233,10 @@ export class AudioEngine {
     this.previews.stopAll();
   }
 
-  /** Free a decoded sample, e.g. one that was deleted. Instruments already using it keep playing. */
+  /** Free a decoded sample that was deleted. Samplers that use it go silent. */
   unloadSample(url: string): void {
     this.samples.remove(url);
+    for (const player of this.players()) player.forgetSample(url);
   }
 
   // ── Sequencer ───────────────────────────────────────────────────────
@@ -236,19 +256,47 @@ export class AudioEngine {
     this.melody = clip;
   }
 
-  getMelodyVolume(): number {
-    return this.synth.getVolume();
-  }
-
-  setMelodyVolume(volume: number): void {
-    for (const synth of this.synths()) synth.setVolume(volume);
+  /** Replace the instrument that plays the melody clip. Takes effect from the next scheduled note. */
+  setMelodyInstrument(instrument: InstrumentConfig): void {
+    this.melodyPlayer.update(instrument);
   }
 
   /** Play one note right now (e.g. clicking a piano key). Also unlocks audio. */
   async previewNote(pitch: number, velocity = 100, durationSeconds = 0.25): Promise<void> {
     this.assertNotDisposed();
     await this.contextManager.resume();
-    this.synth.play(pitch, velocity, this.context.currentTime, durationSeconds);
+    this.melodyPlayer.loadMissing();
+    this.melodyPlayer.notes.play(pitch, velocity, this.context.currentTime, durationSeconds);
+  }
+
+  /** Hold a key of the melody's instrument until noteOff(), stop() or the same key again. Also unlocks audio. */
+  async noteOn(pitch: number, velocity = 100): Promise<void> {
+    this.assertNotDisposed();
+    this.melodyPlayer.loadMissing();
+    const press = Symbol();
+    this.heldKeys.set(pitch, press);
+    const generation = this.transportGeneration;
+    await this.contextManager.resume();
+    if (generation !== this.transportGeneration || this.disposed) return;
+    const now = this.context.currentTime;
+    // Let go (or pressed again) while audio was starting: a held note would never end.
+    if (this.heldKeys.get(pitch) !== press) this.melodyPlayer.notes.play(pitch, velocity, now, TAP_SECONDS);
+    else this.melodyPlayer.notes.noteOn(pitch, velocity, now);
+  }
+
+  noteOff(pitch: number): void {
+    this.heldKeys.delete(pitch);
+    this.melodyPlayer.notes.noteOff(pitch, this.context.currentTime);
+  }
+
+  /** Play one note of an instrument that isn't in use, e.g. a preset in a list. Also unlocks audio. */
+  async auditionInstrument(instrument: InstrumentConfig, pitch = 60, durationSeconds = 0.6): Promise<void> {
+    this.assertNotDisposed();
+    if (this.auditionPlayer) this.auditionPlayer.update(instrument);
+    else this.auditionPlayer = this.createPlayer(instrument, this.master);
+    this.auditionPlayer.notes.stopAll();
+    await this.contextManager.resume();
+    this.auditionPlayer.notes.play(pitch, 100, this.context.currentTime, durationSeconds);
   }
 
   // ── Song (arrangement) ──────────────────────────────────────────────
@@ -302,7 +350,7 @@ export class AudioEngine {
     this.currentBpm = clampBpm(bpm);
     const pivot = this.scheduler.setBpm(this.currentBpm);
     // Notes already held must still end on the beat at the new tempo.
-    if (pivot !== null) for (const synth of this.synths()) synth.retime(pivot, oldBpm / this.currentBpm);
+    if (pivot !== null) for (const { notes } of this.players()) notes.retime(pivot, oldBpm / this.currentBpm);
   }
 
   get metronomeEnabled(): boolean {
@@ -351,6 +399,7 @@ export class AudioEngine {
   async start(fromStep = 0): Promise<void> {
     this.assertNotDisposed();
     if (this.isPlaying) return;
+    for (const player of this.players()) player.loadMissing();
     const generation = this.transportGeneration;
     await this.contextManager.resume();
     // stop() (or dispose()) was called while we were waiting for resume().
@@ -366,7 +415,8 @@ export class AudioEngine {
     this.scheduler.stop();
     this.playhead.clear();
     for (const instrument of this.instruments.values()) instrument.stopAll();
-    for (const synth of this.synths()) synth.stopAll();
+    this.heldKeys.clear();
+    for (const { notes } of this.players()) notes.stopAll();
     this.metronome.stopAll();
     this.stopPreview();
   }
@@ -380,7 +430,7 @@ export class AudioEngine {
     for (const instrument of this.instruments.values()) instrument.dispose();
     this.instruments.clear();
     this.metronome.dispose();
-    for (const synth of this.synths()) synth.dispose();
+    for (const { notes } of this.players()) notes.dispose();
     for (const { bus } of this.melodyTracks.values()) bus.dispose();
     this.melodyTracks.clear();
     this.drumsBus.dispose();
@@ -416,8 +466,9 @@ export class AudioEngine {
     const { hits, notes } = songEventsAtStep(this.song, position, looping ? this.loop!.end : Infinity);
     for (const id of hits) this.instruments.get(id)?.trigger(time);
     const stepSeconds = secondsPerStep(this.currentBpm, this.stepsPerBeat);
-    for (const { trackId, note, offset, duration } of notes) {
-      this.melodyTracks.get(trackId)?.synth.play(note.pitch, note.velocity, time + offset * stepSeconds, duration * stepSeconds);
+    for (const { trackId, instrumentId, note, offset, duration } of notes) {
+      const player = this.melodyTracks.get(trackId)?.players.get(instrumentId);
+      player?.notes.play(note.pitch, note.velocity, time + offset * stepSeconds, duration * stepSeconds);
     }
     this.metronome.onStep(position, time, this.stepsPerBeat);
   }
@@ -431,26 +482,45 @@ export class AudioEngine {
     for (const listener of this.endListeners) listener();
   }
 
-  private *synths(): Iterable<Synth> {
-    yield this.synth;
-    for (const { synth } of this.melodyTracks.values()) yield synth;
+  private createPlayer(instrument: InstrumentConfig, destination: AudioNode): InstrumentPlayer {
+    return new InstrumentPlayer(this.context, destination, instrument, (sample) => this.samples.load(sample));
   }
 
-  /** Give every melody track in the song a synth and bus, and drop those of removed tracks. */
+  private *players(): Iterable<InstrumentPlayer> {
+    yield this.melodyPlayer;
+    if (this.auditionPlayer) yield this.auditionPlayer;
+    for (const { players } of this.melodyTracks.values()) yield* players.values();
+  }
+
+  /** Give every melody track in the song a bus and the instruments its clips use, and drop those of removed tracks. */
   private syncMelodyTracks(): void {
-    const ids = new Set(this.song.tracks.filter((t) => t.source === 'melody').map((t) => t.id));
-    for (const [id, { synth, bus }] of this.melodyTracks) {
-      if (ids.has(id)) continue;
-      synth.dispose();
+    const tracks = this.song.tracks.filter((t) => t.source === 'melody');
+    for (const [id, { bus, players }] of this.melodyTracks) {
+      if (tracks.some((t) => t.id === id)) continue;
+      for (const { notes } of players.values()) notes.dispose();
       bus.dispose();
       this.melodyTracks.delete(id);
     }
-    for (const id of ids) {
-      if (this.melodyTracks.has(id)) continue;
-      const bus = new TrackBus(this.context, this.master);
-      const synth = new Synth(this.context, bus.input);
-      synth.setVolume(this.synth.getVolume());
-      this.melodyTracks.set(id, { synth, bus });
+    for (const { id, clips } of tracks) {
+      let track = this.melodyTracks.get(id);
+      if (!track) {
+        track = { bus: new TrackBus(this.context, this.master), players: new Map() };
+        this.melodyTracks.set(id, track);
+      }
+      const { bus, players } = track;
+      const used = new Map(clips.map((c) => [c.instrument.id, c.instrument]));
+      for (const [instrumentId, instrument] of used) {
+        const player = players.get(instrumentId);
+        if (player) player.update(instrument);
+        else players.set(instrumentId, this.createPlayer(instrument, bus.input));
+      }
+      // While playing, moving a clip away mustn't cut off its last notes, so leave this for later.
+      if (this.isPlaying) continue;
+      for (const [instrumentId, { notes }] of players) {
+        if (used.has(instrumentId)) continue;
+        notes.dispose();
+        players.delete(instrumentId);
+      }
     }
   }
 
@@ -471,7 +541,7 @@ export class AudioEngine {
     if (notes.length > 0) {
       const stepSeconds = secondsPerStep(this.currentBpm, this.stepsPerBeat);
       for (const { note, offset } of notes) {
-        this.synth.play(note.pitch, note.velocity, time + offset * stepSeconds, note.duration * stepSeconds);
+        this.melodyPlayer.notes.play(note.pitch, note.velocity, time + offset * stepSeconds, note.duration * stepSeconds);
       }
     }
     this.metronome.onStep(step, time, this.stepsPerBeat);

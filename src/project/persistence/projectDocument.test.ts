@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { SYNTH_PRESETS } from '../../engine';
+import { createInstrument, withSound } from '../../sounds/sound';
 import { createInitialProject, projectReducer, type ProjectAction, type ProjectState } from '../projectState';
 import { PROJECT_VERSION, deserializeProject, hasSameContent, serializeProject } from './projectDocument';
 
@@ -16,7 +18,7 @@ const song = run([
   sequencer({ type: 'toggleStep', instrument: 'hat', step: 7 }),
   pianoRoll({ type: 'setBars', bars: 4 }),
   pianoRoll({ type: 'addNote', note: { id: 'n1', pitch: 64, start: 3, duration: 5, velocity: 80 } }),
-  pianoRoll({ type: 'setVolume', volume: 0.45 }),
+  pianoRoll({ type: 'setInstrument', instrument: { ...withSound(createInstrument('x'), { kind: 'sample', url: 'asset:abc', name: 'Vox' }), volume: 0.45 } }),
   { type: 'addPattern', id: 'm2', source: 'melody', copy: false },
   { type: 'openPattern', id: 'beat-1' },
   arrangement({ type: 'addClip', clip: { id: 'c1', trackId: 'drums', patternId: 'b2', start: 16, length: 40 } }),
@@ -90,7 +92,14 @@ describe('round trip', () => {
         () => pianoRoll({ type: 'resizeNotes', origins: someNotes, delta: between(-30, 30) }),
         () => pianoRoll({ type: 'deleteNotes', ids: someNotes.map((n) => n.id) }),
         () => pianoRoll({ type: 'setBars', bars: pick([1, 2, 4]) }),
-        () => pianoRoll({ type: 'setVolume', volume: between(-1, 2) }),
+        () => pianoRoll({ type: 'setInstrument', instrument: { ...state.pianoRoll.instrument, volume: between(-1, 2) } }),
+        () => pianoRoll({ type: 'setInstrument', instrument: withSound(state.pianoRoll.instrument, { kind: 'preset', id: pick(SYNTH_PRESETS).id }) }),
+        () => {
+          const sampler = withSound(state.pianoRoll.instrument, { kind: 'sample', url: `asset:${i}`, name: 'Vox' });
+          if (sampler.type !== 'sampler') throw new Error();
+          const settings = { ...sampler.settings, attack: between(-1, 9), release: between(-1, 9), oneShot: random() < 0.5 };
+          return pianoRoll({ type: 'setInstrument', instrument: { ...sampler, settings } });
+        },
         () => ({ type: 'addPattern', id: `p${i}`, source: track, copy: random() < 0.5 }),
         () => ({ type: 'openPattern', id: pick(state.patterns).id }),
         () => arrangement({ type: 'addClip', clip: { id: `c${i}`, trackId: track, patternId: state.openPatternIds[track], start: between(-9, 8100), length: between(-9, 200) } }),
@@ -116,6 +125,27 @@ describe('round trip', () => {
     // The run did cover songs with clips, on added tracks too.
     expect(mostClips).toBeGreaterThan(3);
     expect(onExtraTracks).toBeGreaterThan(0);
+  });
+});
+
+describe('instruments', () => {
+  it('refers to imported sounds by address and stores no audio', () => {
+    const saved = JSON.parse(serializeProject(song)).patterns.find((p: { id: string }) => p.id === 'melody-1');
+    expect(saved.instrument).toMatchObject({ type: 'sampler', name: 'Vox', volume: 0.45, settings: { zones: [{ sample: 'asset:abc', rootPitch: 60 }] } });
+  });
+
+  it('opens a version 1 project with the sound and volume it had', () => {
+    const loaded = load(edited((d) => {
+      d.version = 1;
+      d.melodyVolume = 0.45;
+      for (const p of d.patterns) delete p.instrument;
+    }));
+    const instruments = loaded.patterns.flatMap((p) => (p.source === 'melody' ? [p.instrument] : []));
+    expect(instruments).toMatchObject([
+      { id: 'instrument-melody-1', type: 'synth', presetId: 'basic', volume: 0.45 },
+      { id: 'instrument-m2', type: 'synth', presetId: 'basic', volume: 0.45 },
+    ]);
+    expect(loaded.pianoRoll.instrument).toBe(instruments[1]);
   });
 });
 
@@ -146,6 +176,11 @@ describe('invalid data', () => {
     ['an endless pattern', (d) => (d.patterns[0].content.length = 1e12)],
     ['a note past the end of its melody', (d) => (d.patterns[1].content.notes[0].duration = 999)],
     ['a note off the keyboard', (d) => (d.patterns[1].content.notes[0].pitch = 127)],
+    ['a melody without an instrument', (d) => delete d.patterns[1].instrument],
+    ['an unknown kind of instrument', (d) => (d.patterns[1].instrument.type = 'soundfont')],
+    ['a root note off the MIDI range', (d) => (d.patterns[1].instrument.settings.zones[0].rootPitch = 128)],
+    ['an attack of zero', (d) => (d.patterns[1].instrument.settings.attack = 0)],
+    ['two melodies sharing one instrument id', (d) => (d.patterns[3].instrument.id = d.patterns[1].instrument.id)],
     ['a missing track', (d) => (d.arrangement.tracks.length = 1)],
     ['two drum tracks', (d) => (d.arrangement.tracks[1].source = 'drums')],
     ['a clip of a missing pattern', (d) => (d.arrangement.clips[0].patternId = 'gone')],

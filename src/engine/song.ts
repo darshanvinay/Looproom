@@ -1,3 +1,4 @@
+import type { InstrumentConfig } from './instrumentConfig';
 import { notesAtStep, type MelodyClip, type Note } from './melody';
 import { instrumentsAtStep, type InstrumentId, type Pattern } from './pattern';
 
@@ -30,14 +31,19 @@ export interface TrackMix {
   volume: number;
 }
 
+/** A melody and the instrument that plays it. */
+export interface MelodySongClip extends SongClip<MelodyClip> {
+  instrument: InstrumentConfig;
+}
+
 /**
- * There can be any number of melody tracks: each has its own synth and volume
- * bus. The drum instruments share one bus, so there is at most one drum track.
+ * There can be any number of melody tracks: each has its own volume bus and
+ * its own copy of the instruments its clips use. The drum instruments share one bus, so there is at most one drum track.
  */
 export type SongTrack = TrackMix & { id: string } &
   (
     | { source: 'drums'; clips: readonly SongClip<Pattern>[] }
-    | { source: 'melody'; clips: readonly SongClip<MelodyClip>[] }
+    | { source: 'melody'; clips: readonly MelodySongClip[] }
   );
 
 export interface Song {
@@ -80,6 +86,7 @@ export function advancePosition(position: number, delta: number, loop: LoopRange
 export interface SongNote {
   /** The track that plays it. */
   trackId: string;
+  instrumentId: string;
   note: Note;
   /** Where in the step the note starts: 0 <= offset < 1. */
   offset: number;
@@ -106,7 +113,7 @@ export function songEventsAtStep(song: Song, position: number, limit = Infinity)
         const end = Math.min(clip.start + clip.length, limit);
         for (const { note, offset } of notesAtStep(clip.content, position - clip.start)) {
           const duration = Math.min(note.duration, end - position - offset);
-          if (duration > 0) events.notes.push({ trackId: track.id, note, offset, duration });
+          if (duration > 0) events.notes.push({ trackId: track.id, instrumentId: clip.instrument.id, note, offset, duration });
         }
       }
     }

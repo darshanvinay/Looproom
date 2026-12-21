@@ -60,7 +60,7 @@ scheduler step (counts up forever) ──advancePosition──► timeline posit
 - **Notes** are cut at the end of their clip and of the loop. Playback that
   starts in the middle of a note doesn't sound that note.
 - **Tempo:** steps after the lookahead window use the new tempo. Notes already
-  held are re-timed (`Synth.retime`) so they still end on their step.
+  held are re-timed (`NoteVoices.retime`) so they still end on their step.
 - **Playhead:** the engine records timeline positions in `PlayheadTracker`;
   the view reads `playheadPosition` each frame and keeps no time of its own.
 
@@ -71,7 +71,7 @@ song goes to the engine.
 
 ```
 instrument channels ─► drums bus ──┐
-one synth per melody track ─► its own bus ─┼─► master
+each melody's instrument ─► its track's bus ─┼─► master
 ```
 
 Mute, solo and track volume set the bus gain, separate from the volumes in the
@@ -113,11 +113,11 @@ src/arrangement/
 
 ## Tracks and sounds
 
-The engine keeps one `Synth` and `TrackBus` per melody track, matched to the
-song's track ids in `setSong`. They all play the same sound at the piano roll's
-volume for now; a per-track instrument would replace the `Synth` there. A
-separate synth plays pattern mode and previews, so a muted track can still be
-heard while it's edited.
+A sound belongs to a melody, not to a track, so a melody sounds the same in the
+piano roll and wherever its clips are. For each melody track, matched by id in
+`setSong`, the engine keeps a `TrackBus` and one player per instrument its clips
+use. A separate player handles pattern mode and previews, so a muted track can
+still be heard while it's edited. See [instruments.md](instruments.md).
 
 There is exactly one drum track, because the drum instruments share one bus.
 

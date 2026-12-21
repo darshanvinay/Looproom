@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createInstrument } from '../sounds/sound';
 import { AudioEngine, START_DELAY_SECONDS } from './audioEngine';
+import { createSamplerSettings, type InstrumentConfig } from './instrumentConfig';
+import { SYNTH_PRESETS } from './presets';
 import { stepsFromString } from './pattern';
 import { FakeAudioContext, ManualTicker } from './testing/fakes';
 
@@ -26,6 +29,9 @@ describe('AudioEngine', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
+
+  /** Let a sample load finish. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
 
   /** Sources created for instruments (the metronome builds none up-front). */
   const startTimes = () => context.sources.map((s) => s.startTime);
@@ -264,9 +270,86 @@ describe('AudioEngine', () => {
       expect(engine.isPlaying).toBe(false);
     });
 
-    it('controls melody volume', () => {
-      engine.setMelodyVolume(0.4);
-      expect(engine.getMelodyVolume()).toBe(0.4);
+    describe('instruments', () => {
+      const synth = (change: Partial<InstrumentConfig> = {}) =>
+        ({ ...createInstrument('i'), ...change }) as InstrumentConfig;
+      const sampler: InstrumentConfig = { id: 'i', name: 'Vox', volume: 1, type: 'sampler', settings: createSamplerSettings('/vox.wav') };
+
+      it('applies volume and settings to the next note', async () => {
+        engine.setMelodyInstrument(synth({ volume: 0.4 }));
+        await engine.previewNote(60);
+        const output = context.gains.find((g) => g.connections.has(context.gains[0]!) && g.gain.value === 0.4);
+        expect(output).toBeDefined();
+        expect(context.oscillators).toHaveLength(1);
+        engine.setMelodyInstrument(createInstrument('i', SYNTH_PRESETS.find((p) => p.id === 'piano')));
+        await engine.previewNote(60);
+        expect(context.oscillators).toHaveLength(1 + 3);
+      });
+
+      it('plays a sample at the pitch of each note, once it has loaded', async () => {
+        engine.setMelodyInstrument(sampler);
+        await settle();
+        engine.setMelody({
+          length: 16,
+          notes: [
+            { id: 'a', pitch: 60, start: 0, duration: 2, velocity: 127 },
+            { id: 'b', pitch: 72, start: 4, duration: 2, velocity: 127 },
+          ],
+        });
+        context.currentTime = 1;
+        await engine.start();
+        advance(1);
+        const t0 = 1 + START_DELAY_SECONDS;
+        expect(context.sources.map((s) => [s.startTime, s.playbackRate.value])).toEqual([[t0, 1], [t0 + 0.5, 2]]);
+        expect(context.oscillators).toHaveLength(0);
+        engine.stop();
+        expect(context.sources.every((s) => s.stopTime! <= context.currentTime + 0.02)).toBe(true);
+      });
+
+      it('is silent while its sample is missing, and recovers on the next try', async () => {
+        vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 404 }));
+        engine.setMelodyInstrument(sampler);
+        await settle();
+        await engine.previewNote(60); // starts another attempt
+        expect(context.sources).toHaveLength(0);
+        await settle();
+        await engine.previewNote(60);
+        expect(context.sources).toHaveLength(1);
+        engine.unloadSample('/vox.wav');
+        await engine.previewNote(60);
+        expect(context.sources).toHaveLength(1); // deleted, so silent again
+      });
+
+      it('holds a key until it is let go', async () => {
+        await engine.noteOn(60);
+        const [osc] = context.oscillators;
+        expect(osc!.stopTime).toBeNull();
+        context.currentTime = 5;
+        engine.noteOff(60);
+        expect(osc!.stopTime).toBeGreaterThan(5);
+        expect(osc!.stopTime).toBeLessThan(5.5);
+      });
+
+      it('never leaves a key stuck when it is let go before audio has started', async () => {
+        const pressed = engine.noteOn(60);
+        engine.noteOff(60);
+        await pressed;
+        expect(context.oscillators).toHaveLength(1);
+        expect(context.oscillators[0]!.stopTime).not.toBeNull();
+        const cancelled = engine.noteOn(62);
+        engine.stop();
+        await cancelled;
+        expect(context.oscillators).toHaveLength(1);
+      });
+
+      it('auditions another instrument without changing the melody\'s', async () => {
+        await engine.auditionInstrument(createInstrument('x', SYNTH_PRESETS.find((p) => p.id === 'pad')));
+        expect(context.oscillators).toHaveLength(3);
+        await engine.previewNote(60);
+        expect(context.oscillators).toHaveLength(4);
+        await engine.dispose();
+        expect(context.gains.every((g) => !g.isConnected)).toBe(true);
+      });
     });
 
     it('reports a smooth, unwrapped playhead position', async () => {

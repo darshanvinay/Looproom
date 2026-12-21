@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createInstrument } from '../sounds/sound';
 import { AudioEngine, START_DELAY_SECONDS } from './audioEngine';
 import type { MelodyClip } from './melody';
 import { stepsFromString } from './pattern';
 import { midiToFrequency } from './pitch';
-import type { Song, TrackMix } from './song';
+import { SYNTH_PRESETS } from './presets';
+import type { MelodySongClip, Song, TrackMix } from './song';
 import { FakeAudioContext, ManualTicker, type FakeGain } from './testing/fakes';
 
 /** The whole engine in song mode, with fake Web Audio and a hand-driven ticker. */
@@ -12,13 +14,14 @@ const STEP = 0.125; // a sixteenth at 120 BPM
 const T0 = 1 + START_DELAY_SECONDS;
 const beat = { length: 16, tracks: { kick: stepsFromString('x---------------') } };
 const tune: MelodyClip = { length: 16, notes: [{ id: 'a', pitch: 60, start: 0, duration: 4, velocity: 100 }] };
+const instrument = { ...createInstrument('a'), volume: 1 };
 const mix: TrackMix = { muted: false, soloed: false, volume: 1 };
 
 function makeSong(drumStarts: number[], melodyStarts: number[], drumMix = mix, melodyMix = mix): Song {
   return {
     tracks: [
       { ...drumMix, id: 'drums', source: 'drums', clips: drumStarts.map((start) => ({ start, length: 16, content: beat })) },
-      { ...melodyMix, id: 'melody', source: 'melody', clips: melodyStarts.map((start) => ({ start, length: 16, content: tune })) },
+      { ...melodyMix, id: 'melody', source: 'melody', clips: melodyStarts.map((start) => ({ start, length: 16, content: tune, instrument })) },
     ],
   };
 }
@@ -171,10 +174,10 @@ describe('AudioEngine song mode', () => {
 
   describe('with two melody tracks', () => {
     const second: MelodyClip = { length: 16, notes: [{ id: 'b', pitch: 67, start: 0, duration: 4, velocity: 100 }] };
-    const twoMelodies = (mixA = mix, mixB = mix): Song => ({
+    const twoMelodies = (mixA = mix, mixB = mix, volumeB = 1): Song => ({
       tracks: [
         ...makeSong([], [0], mix, mixA).tracks,
-        { ...mixB, id: 'melody-b', source: 'melody', clips: [{ start: 0, length: 16, content: second }] },
+        { ...mixB, id: 'melody-b', source: 'melody', clips: [{ start: 0, length: 16, content: second, instrument: { ...createInstrument('b'), volume: volumeB } }] },
       ],
     });
     /** The volume a note reaches the output at: the product of every gain after its envelope. */
@@ -195,17 +198,14 @@ describe('AudioEngine song mode', () => {
       expect(pitches).toEqual([midiToFrequency(60), midiToFrequency(67)]);
     });
 
-    it('mixes each on its own, under one melody volume', async () => {
-      engine.setMelodyVolume(0.5);
-      engine.setSong(twoMelodies({ ...mix, volume: 0.4 }, mix));
+    it('mixes each on its own, on top of its instrument volume', async () => {
+      engine.setSong(twoMelodies({ ...mix, volume: 0.4 }, mix, 0.5));
       await engine.start();
       advanceTo(at(1));
-      expect(loudness(0)).toBeCloseTo(0.2);
+      expect(loudness(0)).toBeCloseTo(0.4);
       expect(loudness(1)).toBeCloseTo(0.5);
       engine.setSong(twoMelodies(mix, { ...mix, muted: true }));
-      expect([loudness(0), loudness(1)]).toEqual([0.5, 0]);
-      engine.setMelodyVolume(1);
-      expect(loudness(0)).toBe(1);
+      expect([loudness(0), loudness(1)]).toEqual([1, 0]);
     });
 
     it('stops, retimes and cleans up the notes of every track', async () => {
@@ -219,6 +219,23 @@ describe('AudioEngine song mode', () => {
       engine.setSong(makeSong([], [0]));
       expect(context.oscillators[1]!.isConnected).toBe(false); // its track is gone
     });
+  });
+
+  it('plays clips on one track with the instrument of each melody', async () => {
+    const pad = createInstrument('pad', SYNTH_PRESETS.find((p) => p.id === 'pad'));
+    const song = (clips: MelodySongClip[]): Song => ({ tracks: [{ ...mix, id: 'melody', source: 'melody', clips }] });
+    const first = { start: 0, length: 4, content: tune, instrument };
+    engine.setSong(song([first, { start: 4, length: 4, content: tune, instrument: pad }]));
+    await engine.start();
+    advanceTo(at(5));
+    expect(context.oscillators.map((o) => o.type)).toEqual(['sawtooth', 'sawtooth', 'sawtooth', 'sine']);
+    // Removing the clip while it sounds lets its last note ring; the instrument goes once playback stops.
+    const padVoice = context.oscillators[1]!;
+    engine.setSong(song([first]));
+    expect(padVoice.isConnected).toBe(true);
+    engine.stop();
+    engine.setSong(song([{ ...first }]));
+    expect(padVoice.isConnected).toBe(false);
   });
 
   it('stops when the mode changes, and rejects an invalid loop', async () => {

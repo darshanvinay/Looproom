@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { ENVELOPE, Synth, filterCutoff, velocityToGain } from './synth';
+import { velocityToGain } from './noteVoices';
+import { DEFAULT_PRESET, SYNTH_PRESETS } from './presets';
+import { Synth, filterCutoff } from './synth';
 import { FakeAudioContext, FakeNode } from './testing/fakes';
 
-function setup() {
+const ENVELOPE = DEFAULT_PRESET.settings.envelope;
+
+function setup(settings = DEFAULT_PRESET.settings) {
   const context = new FakeAudioContext();
   const destination = new FakeNode();
-  const synth = new Synth(context.asReal(), destination as unknown as AudioNode);
+  const synth = new Synth(context.asReal(), destination as unknown as AudioNode, settings);
   return { context, destination, synth };
 }
 
@@ -97,6 +101,72 @@ describe('Synth', () => {
     synth.dispose();
     expect(synth.activeVoiceCount).toBe(0);
     expect(context.gains.every((g) => !g.isConnected)).toBe(true);
+  });
+
+  it('plays every oscillator of a preset together and cleans all of them up', () => {
+    for (const { settings } of SYNTH_PRESETS) {
+      const { context, synth } = setup(settings);
+      synth.play(60, 127, 1, 0.5);
+      expect(context.oscillators.map((o) => o.type)).toEqual(settings.oscillators.map((o) => o.waveform));
+      expect(new Set(context.oscillators.map((o) => `${o.startTime} ${o.stopTime}`)).size).toBe(1);
+      context.oscillators[0]!.finish();
+      expect(synth.activeVoiceCount).toBe(0);
+      expect(context.oscillators.some((o) => o.isConnected)).toBe(false);
+      expect(context.gains.slice(1).some((g) => g.isConnected)).toBe(false);
+    }
+  });
+
+  it('balances oscillators to one level and transposes them', () => {
+    const osc = { waveform: 'sine', transpose: 0, level: 1 } as const;
+    const { context, synth } = setup({ ...DEFAULT_PRESET.settings, oscillators: [osc, { ...osc, transpose: 12, level: 0.25 }] });
+    synth.play(69, 127, 0, 1);
+    expect(context.oscillators.map((o) => (o.frequency.events[0] as { value: number }).value)).toEqual([440, 880]);
+    expect(context.gains.slice(2).map((g) => g.gain.value)).toEqual([0.8, 0.2]);
+  });
+
+  it('plays chords: each note is its own voice', () => {
+    const { context, synth } = setup();
+    for (const pitch of [60, 64, 67]) synth.noteOn(pitch, 100, 0);
+    expect(synth.activeVoiceCount).toBe(3);
+    synth.noteOff(64, 1);
+    expect(context.oscillators.map((o) => o.stopTime !== null)).toEqual([false, true, false]);
+  });
+
+  it('lets go of a held note when the same key is played again', () => {
+    const { context, synth } = setup();
+    synth.noteOn(60, 100, 0);
+    synth.noteOn(60, 100, 1);
+    synth.noteOff(60, 2);
+    expect(context.oscillators.every((o) => o.stopTime !== null)).toBe(true);
+    synth.noteOff(60, 3); // nothing held: harmless
+    expect(context.oscillators[1]!.stopTime).toBeLessThan(3);
+  });
+
+  it('stops climbing when a slow note is let go early', () => {
+    const slow = { ...DEFAULT_PRESET.settings, envelope: { attack: 2, decay: 1, sustain: 0.5, release: 1 } };
+    const { context, synth } = setup(slow);
+    synth.noteOn(60, 127, 0);
+    const { gain } = context.gains[1]!;
+    const top = gain.events.find((e) => e.type === 'ramp')!;
+    synth.noteOff(60, 0.5);
+    expect(gain.events.slice(-3)).toEqual([
+      { type: 'cancel', time: 0.5 },
+      { type: 'ramp', value: (top as { value: number }).value / 4, time: 0.5 },
+      { type: 'target', value: 0, time: 0.5 },
+    ]);
+  });
+
+  it('keeps climbing when a tempo change lengthens a note cut short in its attack', () => {
+    const slow = { ...DEFAULT_PRESET.settings, envelope: { attack: 2, decay: 1, sustain: 0.5, release: 1 } };
+    const { context, synth } = setup(slow);
+    synth.play(60, 127, 0, 1);
+    synth.retime(0.5, 5); // now ends at 0.5 + 0.5 * 5 = 3
+    expect(context.gains[1]!.gain.events.slice(-4).map((e) => [e.type, e.time])).toEqual([
+      ['cancel', 1],
+      ['ramp', 2],
+      ['target', 2],
+      ['target', 3],
+    ]);
   });
 
   it('validates volume', () => {

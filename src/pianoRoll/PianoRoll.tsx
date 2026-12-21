@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type Dispatch, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type DragEvent, type PointerEvent } from 'react';
 import { isBlackKey, noteName, type Note } from '../engine';
 import {
   CELL_WIDTH,
@@ -16,8 +16,9 @@ import {
   topOfPitch,
   velocityAtY,
 } from './geometry';
-import { SoundPanel } from '../ui/SoundPanel';
+import { droppedSound, isSoundDrag, withSound, type Sound } from '../sounds/sound';
 import { FLAT } from '../ui/styles';
+import { InstrumentPanel, type SampleChoice } from './InstrumentPanel';
 import { Keyboard } from './Keyboard';
 import {
   BAR_OPTIONS,
@@ -78,10 +79,21 @@ interface PianoRollProps {
   showPlayhead?: boolean;
   /** False while the user is working in another window, so Delete doesn't remove notes here too. */
   keysActive?: boolean;
+  importedSounds?: readonly SampleChoice[];
+  /** The melody's imported sound is gone from the library. */
+  soundMissing?: boolean;
 }
 
-export function PianoRoll({ engine, state, dispatch, showPlayhead = true, keysActive = true }: PianoRollProps) {
-  const { clip, selectedIds } = state;
+export function PianoRoll({
+  engine,
+  state,
+  dispatch,
+  showPlayhead = true,
+  keysActive = true,
+  importedSounds = [],
+  soundMissing = false,
+}: PianoRollProps) {
+  const { clip, selectedIds, instrument } = state;
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -121,6 +133,50 @@ export function PianoRoll({ engine, state, dispatch, showPlayhead = true, keysAc
     // A plain click (no drag) on a note inside a group selects just that note.
     if (d?.kind === 'move' && !d.moved && d.origins.length > 1) dispatch({ type: 'select', id: d.id });
     drag.current = null;
+  };
+
+  // ── Sound ──────────────────────────────────────────────────────────
+
+  const [soundError, setSoundError] = useState<string | null>(null);
+  const [dropping, setDropping] = useState(false);
+  const latestChoice = useRef(0);
+  useEffect(() => setSoundError(null), [instrument.id]);
+
+  /** Play the sound, and use it if that works. */
+  const chooseSound = async (sound: Sound) => {
+    const choice = ++latestChoice.current;
+    setSoundError(null);
+    const next = withSound(instrument, sound);
+    if (sound.kind === 'preset') {
+      dispatch({ type: 'setInstrument', instrument: next });
+      void engine.auditionInstrument(next);
+      return;
+    }
+    let failed = false;
+    try {
+      await engine.previewSample(sound.url);
+    } catch (error) {
+      console.warn('Looproom: could not load a sound for the sampler', error);
+      failed = true;
+    }
+    // While it loaded, the user may have picked another sound or opened another melody.
+    if (choice !== latestChoice.current || stateRef.current.instrument.id !== instrument.id) return;
+    if (failed) setSoundError(`"${sound.name}" can't be played. The file may be missing or damaged.`);
+    else dispatch({ type: 'setInstrument', instrument: { ...next, volume: stateRef.current.instrument.volume } });
+  };
+
+  const onDragOver = (e: DragEvent) => {
+    if (!isSoundDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    setDropping(true);
+  };
+  const onDrop = (e: DragEvent) => {
+    setDropping(false);
+    const sound = droppedSound(e.dataTransfer);
+    if (!sound) return;
+    e.preventDefault();
+    void chooseSound(sound);
   };
 
   // ── Note grid ──────────────────────────────────────────────────────
@@ -260,14 +316,27 @@ export function PianoRoll({ engine, state, dispatch, showPlayhead = true, keysAc
   };
 
   return (
-    <section className="flex min-h-0 flex-1" aria-label="Notes">
-      <SoundPanel
-        name="Melody"
-        colorClass="bg-melody"
-        sound="Synth"
-        volumeLabel="Piano roll volume"
-        volume={state.volume}
-        onVolumeChange={(volume) => dispatch({ type: 'setVolume', volume })}
+    <section
+      className="relative flex min-h-0 flex-1"
+      aria-label="Notes"
+      onDragOver={onDragOver}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false);
+      }}
+      onDrop={onDrop}
+    >
+      {dropping && (
+        <div className="pointer-events-none absolute inset-0 z-40 grid place-items-center border-2 border-accent bg-app/70 text-base font-semibold">
+          Drop to play this melody with the sound
+        </div>
+      )}
+      <InstrumentPanel
+        instrument={instrument}
+        importedSounds={importedSounds}
+        missing={soundMissing}
+        error={soundError}
+        onChoose={(sound) => void chooseSound(sound)}
+        onChange={(next) => dispatch({ type: 'setInstrument', instrument: next })}
       />
       <div
         ref={scroller}
@@ -292,7 +361,7 @@ export function PianoRoll({ engine, state, dispatch, showPlayhead = true, keysAc
 
           {/* Keyboard + note grid */}
           <div className="flex">
-            <Keyboard onPlay={(pitch) => preview(pitch)} />
+            <Keyboard onPress={(pitch) => void engine.noteOn(pitch, DEFAULT_VELOCITY)} onRelease={(pitch) => engine.noteOff(pitch)} />
             <div
               data-testid="note-grid"
               className="relative cursor-crosshair touch-none select-none"

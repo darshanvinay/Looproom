@@ -4,6 +4,8 @@ import { TRACK_STYLES } from '../arrangement/trackStyles';
 import type { AssetMetadata } from '../assets/asset';
 import { filesFromDrop } from '../assets/importFiles';
 import type { Assets } from '../assets/useAssets';
+import { SYNTH_PRESETS, type SynthPreset } from '../engine';
+import { dragSound } from '../sounds/sound';
 import { INSTRUMENTS } from '../sequencer/instruments';
 import { FOCUS } from '../ui/styles';
 import { Folder, ROW } from './BrowserFolder';
@@ -17,7 +19,11 @@ interface BrowserProps {
   /** Place a pattern on its track without dragging. */
   onAddClip: (pattern: LibraryPattern) => void;
   onPreviewInstrument: (id: string) => void;
-  onPreviewSynth: () => void;
+  onPreviewPreset: (preset: SynthPreset) => void;
+  /** Melodies whose imported sound is gone. */
+  silentPatternIds: ReadonlySet<string>;
+  /** Names of the melodies that use a sound. */
+  usersOf: (asset: AssetMetadata) => string[];
   assets: Assets;
   /** Rejects if the sound can't be loaded. */
   onPreviewAsset: (asset: AssetMetadata) => Promise<void>;
@@ -33,7 +39,9 @@ export function Browser({
   onOpenPattern,
   onAddClip,
   onPreviewInstrument,
-  onPreviewSynth,
+  onPreviewPreset,
+  silentPatternIds,
+  usersOf,
   assets,
   onPreviewAsset,
   onAssetRemoved,
@@ -74,6 +82,7 @@ export function Browser({
 
   const matches = (name: string) => name.toLowerCase().includes(search.trim().toLowerCase());
   const shownPatterns = patterns.filter((p) => matches(p.name));
+  const shownPresets = SYNTH_PRESETS.filter((p) => matches(p.name));
   const shownDrums = INSTRUMENTS.filter((i) => matches(i.label));
 
   return (
@@ -114,7 +123,10 @@ export function Browser({
                 className={`${ROW} ${pattern.id === currentPatternId ? 'bg-bar' : ''}`}
               >
                 <span className={`h-2 w-2 shrink-0 ${TRACK_STYLES[pattern.source].solid}`} />
-                <span className="truncate pr-6">{pattern.name}</span>
+                <span className={`truncate ${silentPatternIds.has(pattern.id) ? '' : 'pr-6'}`}>{pattern.name}</span>
+                {silentPatternIds.has(pattern.id) && (
+                  <span className="ml-auto pr-6 text-xs whitespace-nowrap text-red-300">no sound</span>
+                )}
               </button>
               <button
                 type="button"
@@ -128,16 +140,32 @@ export function Browser({
             </div>
           ))}
         </Folder>
-        <Folder name="Instruments" count={matches('Synth') ? 1 : 0}>
-          {matches('Synth') && (
-            <button type="button" className={ROW} title="Hear Synth" onClick={onPreviewSynth}>
-              Synth
+        <Folder name="Instruments" count={shownPresets.length}>
+          {shownPresets.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              draggable
+              className={ROW}
+              title={`Hear ${preset.name}, or drag it into the piano roll`}
+              onDragStart={(e) => dragSound(e.dataTransfer, { kind: 'preset', id: preset.id })}
+              onClick={() => onPreviewPreset(preset)}
+            >
+              <span className="truncate">{preset.name}</span>
             </button>
-          )}
+          ))}
         </Folder>
         <Folder name="Samples" count={shownDrums.length}>
-          {shownDrums.map(({ id, label }) => (
-            <button key={id} type="button" className={ROW} title={`Hear ${label}`} onClick={() => onPreviewInstrument(id)}>
+          {shownDrums.map(({ id, label, sampleUrl }) => (
+            <button
+              key={id}
+              type="button"
+              draggable
+              className={ROW}
+              title={`Hear ${label}, or drag it into the piano roll`}
+              onDragStart={(e) => dragSound(e.dataTransfer, { kind: 'sample', url: sampleUrl, name: label })}
+              onClick={() => onPreviewInstrument(id)}
+            >
               {label}
             </button>
           ))}
@@ -146,6 +174,7 @@ export function Browser({
           assets={assets}
           search={search}
           preview={preview}
+          usersOf={usersOf}
           onPreview={(asset) => void previewAsset(asset)}
           onRemoved={onAssetRemoved}
         />

@@ -1,8 +1,9 @@
+import { capturePointer } from '../ui/pointer';
 import { isBlackKey, noteName } from '../engine';
 import { KEYBOARD_WIDTH, PITCHES_TOP_DOWN, ROW_HEIGHT } from './geometry';
 
-/** Vertical piano keyboard, highest note on top. Clicking a key plays it. */
-export function Keyboard({ onPlay }: { onPlay: (pitch: number) => void }) {
+/** Vertical piano keyboard, highest note on top. A key plays for as long as it's pressed. */
+export function Keyboard({ onPress, onRelease }: { onPress: (pitch: number) => void; onRelease: (pitch: number) => void }) {
   return (
     <div
       className="sticky left-0 z-20 shrink-0 border-r border-edge bg-panel"
@@ -19,7 +20,13 @@ export function Keyboard({ onPlay }: { onPlay: (pitch: number) => void }) {
             key={pitch}
             type="button"
             aria-label={name}
-            onPointerDown={() => onPlay(pitch)}
+            onPointerDown={(e) => {
+              // Captured, so letting go outside the key still ends the note.
+              capturePointer(e);
+              onPress(pitch);
+            }}
+            onPointerUp={() => onRelease(pitch)}
+            onPointerCancel={() => onRelease(pitch)}
             className={[
               'flex w-full items-center justify-end pr-1.5 text-[11px] leading-none select-none',
               black

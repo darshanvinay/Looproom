@@ -1,7 +1,7 @@
 # Sound library
 
-Importing, storing, finding and previewing the user's own sounds. This is the
-first of four steps; the others are listed at the end.
+Importing, storing, finding and previewing the user's own sounds. For playing
+them as notes, see [instruments.md](instruments.md).
 
 ## Layers
 
@@ -60,6 +60,4 @@ bus so a muted track can't silence it.
 
 ## Next
 
-1. Instrument settings as plain data, synth presets and a sampler.
-2. Instruments saved in the project, with a clear state for missing sounds.
-3. Dragging sounds to drum rows, instruments and the playlist.
+Dragging sounds onto drum rows, and onto the playlist as audio clips.

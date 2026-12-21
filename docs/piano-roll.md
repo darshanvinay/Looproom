@@ -7,23 +7,8 @@ playhead.
 
 ## How pitched audio is made
 
-`src/engine/synth.ts` is a small polyphonic subtractive synth. No samples.
-One voice per note:
-
-```
-OscillatorNode (sawtooth) -> BiquadFilter (low-pass) -> GainNode (envelope)
-    -> synth channel GainNode (volume) -> master bus
-```
-
-- **Pitch:** `midiToFrequency(p) = 440 * 2^((p - 69) / 12)` (`pitch.ts`).
-- **Envelope:** 5 ms attack, decay to 60 % sustain (~150 ms), ~120 ms release
-  after note-off. All automation is set on the audio clock when the note is
-  scheduled.
-- **Velocity:** squared to gain (`velocityToGain`), and it opens the filter,
-  so soft notes are quieter and darker.
-- **Cleanup:** the oscillator is stopped after the release; on `ended` all
-  three nodes are disconnected. `stop()` fades every voice (15 ms, no click)
-  and stops it, including notes scheduled in the future.
+By the melody's instrument, a synth preset or a sample. See
+[instruments.md](instruments.md).
 
 ## How it syncs with the drums
 
@@ -45,7 +30,7 @@ pattern repeats inside a 2- or 4-bar melody and stays on the beat.
 | Call                          | Purpose                                          |
 | ----------------------------- | ------------------------------------------------ |
 | `setMelody(clip)`             | Replace the clip; applies from the next step.    |
-| `setMelodyVolume(v)` / `getMelodyVolume()` | Synth channel volume.               |
+| `setMelodyInstrument(config)` | What plays the clip, volume included.            |
 | `previewNote(pitch, velocity?, seconds?)` | Audition a note now; unlocks audio.   |
 | `playheadPosition`            | Audible step plus fraction (e.g. 17.5), unwrapped, or null. |
 
@@ -57,12 +42,12 @@ The engine still imports nothing from React.
 src/engine/
   pitch.ts            midiToFrequency, noteName ("C#4"), isBlackKey
   melody.ts           Note / MelodyClip types, notesAtStep
-  synth.ts            Synth voices, envelope, velocity mapping
 src/pianoRoll/
-  pianoRollState.ts   Pure reducer: add/move/resize/velocity/delete/select/clear/length/volume
+  pianoRollState.ts   Pure reducer: add/move/resize/velocity/delete/select/clear/length/instrument
   geometry.ts         Pixel <-> step/pitch/velocity math
   usePianoRollEngine.ts  Engine sync + playhead line (rAF, direct DOM)
-  Keyboard.tsx        Labelled keys; click to audition
+  Keyboard.tsx        Labelled keys; a key sounds while it's pressed
+  InstrumentPanel.tsx The melody's sound and its settings
   PianoRoll.tsx       Ruler, grid, notes, velocity lane, controls
 ```
 
@@ -100,5 +85,4 @@ src/pianoRoll/
 
 ## Not built yet
 
-Multiple melody tracks, box/marquee selection, copy/paste, snap settings,
-synth presets, persistence.
+Box/marquee selection, copy/paste, snap settings.

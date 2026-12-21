@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MelodyClip } from '../engine';
+import type { InstrumentConfig, MelodyClip } from '../engine';
+import { dragSound, type Sound } from '../sounds/sound';
 import { CELL_WIDTH, ROW_HEIGHT, VELOCITY_LANE_HEIGHT, topOfPitch } from './geometry';
 import { useReducer } from 'react';
 import { PianoRoll, PianoRollTools } from './PianoRoll';
@@ -11,15 +12,19 @@ import { useMelodySync, type PianoRollEngine } from './usePianoRollEngine';
 function createFakeEngine() {
   const engine = {
     clip: null as MelodyClip | null,
-    volume: 0,
+    instrument: null as InstrumentConfig | null,
     playheadPosition: null as number | null,
     setMelody: vi.fn((clip: MelodyClip) => {
       engine.clip = clip;
     }),
-    setMelodyVolume: vi.fn((volume: number) => {
-      engine.volume = volume;
+    setMelodyInstrument: vi.fn((instrument: InstrumentConfig) => {
+      engine.instrument = instrument;
     }),
     previewNote: vi.fn(async () => {}),
+    noteOn: vi.fn(async () => {}),
+    noteOff: vi.fn(),
+    previewSample: vi.fn(async (_url: string) => {}),
+    auditionInstrument: vi.fn(async () => {}),
   };
   return engine;
 }
@@ -60,8 +65,12 @@ function draw(step: number, pitch: number, toStep?: number) {
 describe('PianoRoll', () => {
   it('labels the keyboard with note names and octaves', () => {
     for (const name of ['C2', 'C#4', 'A4', 'C6']) expect(screen.getByRole('button', { name })).toBeTruthy();
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'A4' }));
-    expect(engine.previewNote).toHaveBeenCalledWith(69, 100);
+    const key = screen.getByRole('button', { name: 'A4' });
+    fireEvent.pointerDown(key);
+    expect(engine.noteOn).toHaveBeenCalledWith(69, 100);
+    expect(engine.noteOff).not.toHaveBeenCalled();
+    fireEvent.pointerUp(key);
+    expect(engine.noteOff).toHaveBeenCalledWith(69);
   });
 
   it('shows bars and beats on the ruler', () => {
@@ -71,7 +80,7 @@ describe('PianoRoll', () => {
 
   it('sends an empty 2-bar clip to the engine to start', () => {
     expect(engine.clip).toEqual({ length: 32, notes: [] });
-    expect(engine.volume).toBe(0.7);
+    expect(engine.instrument).toMatchObject({ type: 'synth', volume: 0.7 });
   });
 
   it('creates a note on click with the default length and auditions it', () => {
@@ -149,9 +158,9 @@ describe('PianoRoll', () => {
 
   it('changes the loop length and clears notes', () => {
     draw(20, 60);
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: '4' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Length' }), { target: { value: '4' } });
     expect(engine.clip!.length).toBe(64);
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: '1' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Length' }), { target: { value: '1' } });
     expect(engine.clip).toEqual({ length: 16, notes: [] }); // the note at step 20 no longer fits
     draw(0, 60);
     fireEvent.click(screen.getByRole('button', { name: 'Clear notes' }));
@@ -160,7 +169,7 @@ describe('PianoRoll', () => {
 
   it('sets melody volume', () => {
     fireEvent.change(screen.getByRole('slider', { name: 'Piano roll volume' }), { target: { value: '0.3' } });
-    expect(engine.volume).toBe(0.3);
+    expect(engine.instrument!.volume).toBe(0.3);
   });
 
   it('moves the playhead with the engine, wrapped to the clip', async () => {
@@ -264,5 +273,71 @@ describe('PianoRoll', () => {
       fireEvent.pointerUp(grid());
       expect(notes()).toEqual([]);
     });
+  });
+});
+
+describe('melody sound', () => {
+  /** Drag a sound from the browser and drop it on the notes. */
+  const drop = (sound: Sound) => {
+    const data = new Map<string, string>();
+    const dataTransfer = {
+      setData: (type: string, value: string) => void data.set(type, value),
+      getData: (type: string) => data.get(type) ?? '',
+      get types() {
+        return [...data.keys()];
+      },
+    } as unknown as DataTransfer;
+    dragSound(dataTransfer, sound);
+    fireEvent.dragOver(grid(), { dataTransfer });
+    screen.getByText(/^Drop to play/);
+    return act(async () => void fireEvent.drop(grid(), { dataTransfer }));
+  };
+  const vox: Sound = { kind: 'sample', url: 'asset:vox', name: 'Vox' };
+  const volume = () => screen.getByRole('slider', { name: 'Piano roll volume' });
+
+  it('plays the melody with a sample dropped on it', async () => {
+    fireEvent.change(volume(), { target: { value: '0.3' } });
+    draw(0, 60);
+    await drop(vox);
+    expect(engine.previewSample).toHaveBeenCalledWith('asset:vox');
+    expect(engine.instrument).toMatchObject({
+      type: 'sampler',
+      name: 'Vox',
+      volume: 0.3,
+      settings: { oneShot: false, zones: [{ sample: 'asset:vox', rootPitch: 60 }] },
+    });
+    expect(notes()).toHaveLength(1);
+    expect(screen.queryByText(/^Drop to play/)).toBeNull();
+  });
+
+  it('edits the sampler', async () => {
+    await drop(vox);
+    fireEvent.change(screen.getByLabelText('Root note'), { target: { value: '48' } });
+    fireEvent.click(screen.getByLabelText('Always play to the end'));
+    fireEvent.change(screen.getByRole('slider', { name: 'Release' }), { target: { value: '1' } });
+    expect(engine.instrument).toMatchObject({ settings: { oneShot: true, release: 4, zones: [{ rootPitch: 48 }] } });
+  });
+
+  it('keeps the old sound and says why when a file cannot be played', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    engine.previewSample.mockRejectedValueOnce(new Error('damaged'));
+    await drop(vox);
+    expect(screen.getByRole('alert').textContent).toMatch(/"Vox" can't be played/);
+    expect(engine.instrument!.type).toBe('synth');
+  });
+
+  it('switches to a preset and edits it', () => {
+    fireEvent.change(screen.getByLabelText('Melody sound'), { target: { value: 'preset:pad' } });
+    expect(engine.instrument).toMatchObject({ type: 'synth', presetId: 'pad', name: 'Warm Pad' });
+    expect(engine.auditionInstrument).toHaveBeenCalledTimes(1);
+    const { oscillators } = (engine.instrument as Extract<InstrumentConfig, { type: 'synth' }>).settings;
+    fireEvent.change(screen.getByRole('slider', { name: 'Sustain' }), { target: { value: '0.2' } });
+    expect(engine.instrument).toMatchObject({ settings: { oscillators, envelope: { sustain: 0.2, attack: 0.5 } } });
+  });
+
+  it('can use a built-in sample from the list', async () => {
+    const list = screen.getByLabelText('Melody sound');
+    await act(async () => void fireEvent.change(list, { target: { value: 'sample:/samples/808.wav' } }));
+    expect(engine.instrument).toMatchObject({ type: 'sampler', name: '808' });
   });
 });

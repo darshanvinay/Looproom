@@ -5,6 +5,8 @@ interface KnobProps {
   label: string;
   /** 0..1 */
   value: number;
+  /** The value in its own unit, e.g. "20 ms". A percentage if left out. */
+  text?: string;
   onChange: (value: number) => void;
   size?: number;
 }
@@ -21,7 +23,7 @@ const point = (value: number, radius: number) => {
  * A rotary control from 0 to 1: drag up or down. The range input inside it is
  * invisible and only there for the keyboard and screen readers.
  */
-export function Knob({ label, value, onChange, size = 28 }: KnobProps) {
+export function Knob({ label, value, text, onChange, size = 28 }: KnobProps) {
   const drag = useRef<{ y: number; value: number } | null>(null);
   const onPointerMove = (e: PointerEvent) => {
     if (!drag.current) return;
@@ -30,7 +32,7 @@ export function Knob({ label, value, onChange, size = 28 }: KnobProps) {
   };
   return (
     <div
-      title={`${label}: ${Math.round(value * 100)}. Drag up or down.`}
+      title={`${label}: ${text ?? Math.round(value * 100)}. Drag up or down.`}
       className="relative shrink-0 cursor-ns-resize touch-none rounded-full has-focus-visible:ring-2 has-focus-visible:ring-accent"
       style={{ width: size, height: size }}
       onPointerDown={(e) => {
@@ -59,6 +61,7 @@ export function Knob({ label, value, onChange, size = 28 }: KnobProps) {
         max={1}
         step={0.01}
         aria-label={label}
+        aria-valuetext={text}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
         className="pointer-events-none absolute inset-0 h-full w-full opacity-0"

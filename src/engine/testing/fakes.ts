@@ -52,15 +52,20 @@ export class FakeGain extends FakeNode {
 
 export class FakeBufferSource extends FakeNode {
   buffer: unknown = null;
+  readonly playbackRate = new FakeParam();
   onended: (() => void) | null = null;
   startTime: number | null = null;
+  /** Last stop time requested; null if stop() was called without one. */
+  stopTime: number | null = null;
   stopped = false;
 
   start(when = 0): void {
     if (this.startTime !== null) throw new Error('InvalidStateError: start() called twice');
     this.startTime = when;
   }
-  stop(): void {
+  stop(when?: number): void {
+    this.stopTime = when ?? null;
+    if (when !== undefined) return;
     this.stopped = true;
     // Real browsers fire `ended` asynchronously after stop().
     queueMicrotask(() => this.onended?.());

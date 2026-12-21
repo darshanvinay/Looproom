@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useState, type MouseEvent } from 'react';
 import { Arrangement } from '../arrangement/Arrangement';
 import { arrangementEnd, freeTrackAt, newClipId, type ArrangementAction } from '../arrangement/arrangementState';
 import { snapFloor } from '../arrangement/geometry';
@@ -6,13 +6,14 @@ import { usePlaybackEnd, type ArrangementEngine } from '../arrangement/useArrang
 import { useClipCommands } from '../arrangement/useClipCommands';
 import type { AssetLibrary } from '../assets/assetLibrary';
 import { useAssets } from '../assets/useAssets';
-import { assetUrl, type AudioEngine, type PlaybackMode, type TrackSource } from '../engine';
+import { assetUrl, samplesOf, type AudioEngine, type PlaybackMode, type TrackSource } from '../engine';
 import { Mixer } from '../mixer/Mixer';
 import { PianoRoll, PianoRollTools } from '../pianoRoll/PianoRoll';
 import type { PianoRollAction } from '../pianoRoll/pianoRollState';
 import { Sequencer } from '../sequencer/Sequencer';
 import type { SequencerAction } from '../sequencer/sequencerState';
 import { useSpaceBar, useTransport } from '../sequencer/useSequencerEngine';
+import { createInstrument, isMissingSound } from '../sounds/sound';
 import { Menu } from '../ui/Menu';
 import { FLAT } from '../ui/styles';
 import { Browser } from './Browser';
@@ -33,7 +34,7 @@ const AUTOSAVE_LABELS: Record<AutosaveStatus, string> = {
 /** One line at the bottom of the screen about what the open window does. */
 const HINTS: Record<EditorId | 'playlist', string> = {
   playlist: 'Click a clip to open it. Drag it to move it, or below the last track to play it at the same time. Drag its right edge to change its length.',
-  pianoRoll: 'Click to draw a note. Drag a note to move it, or its right edge to change its length. Right-click deletes it.',
+  pianoRoll: 'Click to draw a note, right-click to delete it. Drag a sound here from the browser to play the melody with it.',
   channelRack: 'Click a step to turn it on or off. Click a name to hear that sound.',
   mixer: 'Drag a fader to set a level. Track levels, mute and solo are heard when SONG is on.',
 };
@@ -60,7 +61,19 @@ export type WorkspaceEngine = ProjectEngine &
  * play/stop afterwards. Tabbing to a button still works as usual.
  */
 function keepSpaceForTransport(e: MouseEvent) {
-  if (!(e.target as HTMLElement).closest('button')) return;
+  const button = (e.target as HTMLElement).closest('button');
+  if (!button) return;
+  if (button.draggable) {
+    // Preventing the default would also prevent dragging it, so take the focus away afterwards.
+    const done = () => {
+      button.blur();
+      window.removeEventListener('mouseup', done);
+      window.removeEventListener('dragend', done);
+    };
+    window.addEventListener('mouseup', done);
+    window.addEventListener('dragend', done);
+    return;
+  }
   e.preventDefault();
   // Still commit whatever was being typed, e.g. a BPM value.
   (document.activeElement as HTMLElement | null)?.blur();
@@ -92,6 +105,17 @@ export function Workspace({ engine, store, assetLibrary, restored }: WorkspacePr
   const [metronome, setMetronome] = useState(false);
 
   const { arrangement, patterns, openPatternIds } = project;
+  const importedSounds = useMemo(() => assets.assets.map((a) => ({ url: assetUrl(a.id), name: a.name })), [assets.assets]);
+  // Not while the library is loading: nothing is missing until we know what's there.
+  const silentPatternIds = useMemo(
+    () =>
+      new Set(
+        patterns
+          .filter((p) => assets.status === 'ready' && p.source === 'melody' && isMissingSound(p.instrument, assets.assets))
+          .map((p) => p.id),
+      ),
+    [patterns, assets.status, assets.assets],
+  );
   const currentPatternId = openPatternIds[currentSource];
 
   const dispatchSequencer = useCallback((action: SequencerAction) => dispatch({ type: 'sequencer', action }), []);
@@ -270,7 +294,11 @@ export function Workspace({ engine, store, assetLibrary, restored }: WorkspacePr
           }}
           onAddClip={addClip}
           onPreviewInstrument={(id) => void engine.previewInstrument(id)}
-          onPreviewSynth={() => void engine.previewNote(60)}
+          onPreviewPreset={(preset) => void engine.auditionInstrument(createInstrument('audition', preset))}
+          silentPatternIds={silentPatternIds}
+          usersOf={({ id }) =>
+            patterns.filter((p) => p.source === 'melody' && samplesOf(p.instrument).includes(assetUrl(id))).map((p) => p.name)
+          }
           assets={assets}
           onPreviewAsset={({ id }) => engine.previewSample(assetUrl(id))}
           onAssetRemoved={({ id }) => {
@@ -319,6 +347,8 @@ export function Workspace({ engine, store, assetLibrary, restored }: WorkspacePr
                     dispatch={dispatchPianoRoll}
                     showPlayhead={mode === 'pattern'}
                     keysActive={activePane === 'editor'}
+                    importedSounds={importedSounds}
+                    soundMissing={silentPatternIds.has(openPatternIds.melody)}
                   />
                 </EditorWindow>
               )}

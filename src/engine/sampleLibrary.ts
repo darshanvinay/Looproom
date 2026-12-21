@@ -20,6 +20,11 @@ export function assetUrl(id: string): string {
   return ASSET_SCHEME + id;
 }
 
+/** The id in an `asset:` address, or null for any other address. */
+export function assetIdOf(url: string): string | null {
+  return url.startsWith(ASSET_SCHEME) ? url.slice(ASSET_SCHEME.length) : null;
+}
+
 /** Returns an imported sound's file contents. Rejects if it is missing. */
 export type AssetReader = (id: string) => Promise<ArrayBuffer>;
 
@@ -77,7 +82,8 @@ export class SampleLibrary {
   }
 
   private async readAndDecode(url: string): Promise<AudioBuffer> {
-    const data = url.startsWith(ASSET_SCHEME) ? await this.readLocal(url) : await this.fetchRemote(url);
+    const assetId = assetIdOf(url);
+    const data = assetId === null ? await this.fetchRemote(url) : await this.readLocal(url, assetId);
     try {
       // Use the promise form; the callback form is legacy.
       return await this.decoder.decodeAudioData(data);
@@ -86,10 +92,10 @@ export class SampleLibrary {
     }
   }
 
-  private async readLocal(url: string): Promise<ArrayBuffer> {
+  private async readLocal(url: string, assetId: string): Promise<ArrayBuffer> {
     if (!this.readAsset) throw new SampleLoadError(url, 'imported sounds are not available');
     try {
-      return await this.readAsset(url.slice(ASSET_SCHEME.length));
+      return await this.readAsset(assetId);
     } catch (cause) {
       throw new SampleLoadError(url, 'the imported sound could not be read', { cause });
     }

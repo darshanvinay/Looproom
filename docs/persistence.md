@@ -31,10 +31,17 @@ project; `Workspace` receives both.
 
 ## Saved format
 
-`ProjectDocument` is separate from `ProjectState`. It holds BPM, instrument and
-melody volumes, the pattern library, and the arrangement's tracks, clips and
+`ProjectDocument` is separate from `ProjectState`. It holds BPM, drum
+volumes, the pattern library with each melody's instrument, and the arrangement's tracks, clips and
 loop. `view` holds the open patterns, cursor, snap and zoom. Selections aren't
 saved.
+
+Imported sounds are saved as `asset:<id>` addresses, never as audio. A project
+whose sound is missing still opens; that melody is marked and stays silent.
+
+Version 2 (instruments) replaced version 1, where one `melodyVolume` applied to
+every melody. Version 1 projects are upgraded on load. An older version of the
+app can't read a version 2 project.
 
 Each pattern is stored once. On load, the open patterns are shared by reference
 with the editors, which `projectReducer` relies on.

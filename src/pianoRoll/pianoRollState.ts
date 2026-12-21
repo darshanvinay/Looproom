@@ -1,4 +1,5 @@
-import { MAX_VELOCITY, createEmptyClip, type MelodyClip, type Note } from '../engine';
+import { MAX_VELOCITY, createEmptyClip, fitInstrument, type InstrumentConfig, type MelodyClip, type Note } from '../engine';
+import { createInstrument } from '../sounds/sound';
 
 /**
  * Everything the piano roll edits, as plain data. Pure reducer: no React, no
@@ -12,7 +13,6 @@ export const BAR_OPTIONS = [1, 2, 4] as const;
 export const LOWEST_PITCH = 36;
 export const HIGHEST_PITCH = 84;
 export const DEFAULT_VELOCITY = 100;
-export const DEFAULT_MELODY_VOLUME = 0.7;
 
 export interface PianoRollState {
   clip: MelodyClip;
@@ -20,7 +20,8 @@ export interface PianoRollState {
   selectedIds: readonly string[];
   /** Length used for the next new note: the last length the user drew or resized to. */
   defaultDuration: number;
-  volume: number;
+  /** What plays the clip. */
+  instrument: InstrumentConfig;
 }
 
 export type PianoRollAction =
@@ -39,7 +40,8 @@ export type PianoRollAction =
   | { type: 'deleteNotes'; ids: readonly string[] }
   | { type: 'clear' }
   | { type: 'setBars'; bars: number }
-  | { type: 'setVolume'; volume: number };
+  /** Another sound or changed settings, for the same instrument: its id doesn't change. */
+  | { type: 'setInstrument'; instrument: InstrumentConfig };
 
 let idCounter = 0;
 /** Fresh note id. Ids are generated outside the reducer so it stays pure. */
@@ -53,7 +55,7 @@ export function createInitialPianoRoll(bars = 2): PianoRollState {
     clip: createEmptyClip(bars * STEPS_PER_BAR),
     selectedIds: [],
     defaultDuration: 2,
-    volume: DEFAULT_MELODY_VOLUME,
+    instrument: createInstrument('instrument-1'),
   };
 }
 
@@ -212,8 +214,7 @@ export function pianoRollReducer(state: PianoRollState, action: PianoRollAction)
       const selectedIds = state.selectedIds.filter((id) => notes.some((n) => n.id === id));
       return { ...state, clip: { length: newLength, notes }, selectedIds };
     }
-    case 'setVolume':
-      if (!Number.isFinite(action.volume)) return state;
-      return { ...state, volume: clamp(action.volume, 0, 1) };
+    case 'setInstrument':
+      return { ...state, instrument: { ...fitInstrument(action.instrument), id: state.instrument.id } };
   }
 }

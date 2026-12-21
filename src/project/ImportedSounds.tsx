@@ -3,6 +3,8 @@ import { CATEGORIES, formatBytes, type AssetCategory, type AssetMetadata } from 
 import type { ImportResult } from '../assets/assetLibrary';
 import { filesFromInput } from '../assets/importFiles';
 import type { Assets } from '../assets/useAssets';
+import { assetUrl } from '../engine';
+import { dragSound } from '../sounds/sound';
 import { FLAT, FOCUS, RAISED } from '../ui/styles';
 import { Folder, NESTED_ROW } from './BrowserFolder';
 
@@ -15,10 +17,12 @@ interface ImportedSoundsProps {
   preview: PreviewState;
   onPreview: (asset: AssetMetadata) => void;
   onRemoved: (asset: AssetMetadata) => void;
+  /** Names of the melodies that use a sound. */
+  usersOf: (asset: AssetMetadata) => string[];
 }
 
 /** The user's own sounds: importing, finding, hearing, renaming and deleting them. */
-export function ImportedSounds({ assets, search, preview, onPreview, onRemoved }: ImportedSoundsProps) {
+export function ImportedSounds({ assets, search, preview, onPreview, onRemoved, usersOf }: ImportedSoundsProps) {
   const { status, assets: all, progress, usage, error } = assets;
   const [category, setCategory] = useState<AssetCategory | 'all'>('all');
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -47,7 +51,10 @@ export function ImportedSounds({ assets, search, preview, onPreview, onRemoved }
     input.value = ''; // so picking the same file again is noticed
   };
   const remove = async (asset: AssetMetadata) => {
-    if (!window.confirm(`Delete "${asset.name}" from your sounds? The original file on your computer is not touched.`)) return;
+    const users = usersOf(asset);
+    const warning = users.length > 0 ? ` ${users.join(', ')} will go silent.` : '';
+    const question = `Delete "${asset.name}" from your sounds?${warning} The original file on your computer is not touched.`;
+    if (!window.confirm(question)) return;
     if (await assets.remove(asset.id)) onRemoved(asset);
   };
 
@@ -172,9 +179,11 @@ function AssetRow({ asset, preview, onPreview, onRename, onRemove }: AssetRowPro
     <div className="group/row relative">
       <button
         type="button"
+        draggable
         className={NESTED_ROW}
         aria-busy={preview === 'loading'}
-        title={`Hear ${asset.name} (${asset.fileName}, ${formatBytes(asset.size)})`}
+        title={`Hear ${asset.name}, or drag it into the piano roll (${asset.fileName}, ${formatBytes(asset.size)})`}
+        onDragStart={(e) => dragSound(e.dataTransfer, { kind: 'sample', url: assetUrl(asset.id), name: asset.name })}
         onClick={onPreview}
       >
         <span className="truncate group-focus-within/row:pr-11 group-hover/row:pr-11">{asset.name}</span>

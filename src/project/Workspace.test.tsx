@@ -45,7 +45,10 @@ function createFakeEngine() {
     setInstrumentVolume: vi.fn(),
     previewInstrument: vi.fn(async () => {}),
     setMelody: vi.fn(),
-    setMelodyVolume: vi.fn(),
+    setMelodyInstrument: vi.fn(),
+    auditionInstrument: vi.fn(async () => {}),
+    noteOn: vi.fn(async () => {}),
+    noteOff: vi.fn(),
     previewNote: vi.fn(async () => {}),
     setMetronomeEnabled: vi.fn(),
     previewSample: vi.fn(async (_url: string) => {}),
@@ -351,6 +354,20 @@ describe('Workspace', () => {
     });
   });
 
+  it('leaves the mouse press on something draggable alone, so the browser can start the drag', () => {
+    const pressOn = (el: HTMLElement) => {
+      const event = createEvent.mouseDown(el);
+      fireEvent(el, event);
+      return event.defaultPrevented;
+    };
+    const row = screen.getByTitle(/^Click to edit Beat 1/);
+    row.focus();
+    expect(pressOn(row)).toBe(false);
+    fireEvent.mouseUp(row);
+    expect(document.activeElement).not.toBe(row); // Space still means play
+    expect(pressOn(button('Playlist'))).toBe(true);
+  });
+
   it('places the pattern that is open', () => {
     click('Channel rack');
     click('New');
@@ -591,7 +608,7 @@ describe('Imported sounds', () => {
     search('kick.wav'); // names have no extension
     screen.getByText('No imported sounds match.');
     search('kicks'); // the type
-    const row = () => screen.getByTitle(/^Hear Kick \(Kick\.wav/);
+    const row = () => screen.getByTitle(/^Hear Kick, .*\(Kick\.wav/);
     await act(async () => void fireEvent.click(row()));
     expect(engine.previewSample).toHaveBeenCalledWith(`asset:${id}`);
     expect(screen.queryByRole('alert')).toBeNull();
@@ -619,6 +636,35 @@ describe('Imported sounds', () => {
     expect(assetStore.audio.size).toBe(0);
     expect(engine.unloadSample).toHaveBeenCalledWith(`asset:${id}`);
     screen.getByText(/^Drop WAV or MP3 files/);
+  });
+
+  it('plays a melody with an imported sound, and says so when the sound is deleted', async () => {
+    await pick(wavFile('Vox.wav'));
+    const [id] = assetStore.metadata.keys();
+    click('Piano roll');
+    const list = screen.getByLabelText('Melody sound');
+    await act(async () => void fireEvent.change(list, { target: { value: `sample:asset:${id}` } }));
+    click('Add Melody 1 to the playlist');
+    const melody = () => engine.song!.tracks[1] as Extract<Song['tracks'][number], { source: 'melody' }>;
+    expect(melody().clips[0]!.instrument).toMatchObject({ type: 'sampler', name: 'Vox' });
+    expect(screen.queryByText('no sound')).toBeNull();
+
+    // A melody of its own keeps its own sound.
+    click('New');
+    expect(engine.setMelodyInstrument.mock.lastCall).toMatchObject([{ type: 'synth' }]);
+    expect(melody().clips[0]!.instrument.type).toBe('sampler');
+
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    click('Vocals');
+    await act(async () => click('Delete Vox'));
+    expect(confirm.mock.lastCall![0]).toMatch(/Melody 1 will go silent/);
+    screen.getByText('no sound');
+    fireEvent.click(screen.getByTitle(/^Click to edit Melody 1/));
+    expect(screen.getByRole('alert').textContent).toMatch(/"Vox" is missing/);
+
+    await pick(wavFile('Vox.wav')); // the same file repairs it
+    expect(screen.queryByText('no sound')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('offers a retry when storage cannot be opened', async () => {

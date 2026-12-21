@@ -1,4 +1,4 @@
-import { createEmptyClip, createEmptyPattern, type MelodyClip, type Pattern, type TrackSource } from '../engine';
+import { createEmptyClip, createEmptyPattern, type InstrumentConfig, type MelodyClip, type Pattern, type TrackSource } from '../engine';
 import {
   arrangementReducer,
   createInitialArrangement,
@@ -7,6 +7,7 @@ import {
 } from '../arrangement/arrangementState';
 import { createInitialPianoRoll, pianoRollReducer, type PianoRollAction, type PianoRollState } from '../pianoRoll/pianoRollState';
 import { INSTRUMENTS, STEP_COUNT } from '../sequencer/instruments';
+import { createInstrument } from '../sounds/sound';
 import { createInitialState, sequencerReducer, type SequencerAction, type SequencerState } from '../sequencer/sequencerState';
 
 /**
@@ -21,7 +22,7 @@ import { createInitialState, sequencerReducer, type SequencerAction, type Sequen
 
 export type LibraryPattern =
   | { id: string; name: string; source: 'drums'; content: Pattern }
-  | { id: string; name: string; source: 'melody'; content: MelodyClip };
+  | { id: string; name: string; source: 'melody'; content: MelodyClip; instrument: InstrumentConfig };
 
 export interface ProjectState {
   patterns: readonly LibraryPattern[];
@@ -57,7 +58,7 @@ export function createInitialProject(): ProjectState {
   return {
     patterns: [
       { id: 'beat-1', name: 'Beat 1', source: 'drums', content: sequencer.pattern },
-      { id: 'melody-1', name: 'Melody 1', source: 'melody', content: pianoRoll.clip },
+      { id: 'melody-1', name: 'Melody 1', source: 'melody', content: pianoRoll.clip, instrument: pianoRoll.instrument },
     ],
     openPatternIds: { drums: 'beat-1', melody: 'melody-1' },
     sequencer,
@@ -71,7 +72,7 @@ function openPattern(state: ProjectState, pattern: LibraryPattern): ProjectState
   const openPatternIds = { ...state.openPatternIds, [pattern.source]: pattern.id };
   return pattern.source === 'drums'
     ? { ...state, openPatternIds, sequencer: { ...state.sequencer, pattern: pattern.content } }
-    : { ...state, openPatternIds, pianoRoll: { ...state.pianoRoll, clip: pattern.content, selectedIds: [] } };
+    : { ...state, openPatternIds, pianoRoll: { ...state.pianoRoll, clip: pattern.content, instrument: pattern.instrument, selectedIds: [] } };
 }
 
 export function projectReducer(state: ProjectState, action: ProjectAction): ProjectState {
@@ -90,9 +91,10 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
     case 'pianoRoll': {
       const pianoRoll = pianoRollReducer(state.pianoRoll, action.action);
       if (pianoRoll === state.pianoRoll) return state;
-      if (pianoRoll.clip === state.pianoRoll.clip) return { ...state, pianoRoll };
+      const { clip: content, instrument } = pianoRoll;
+      if (content === state.pianoRoll.clip && instrument === state.pianoRoll.instrument) return { ...state, pianoRoll };
       const patterns = state.patterns.map((p) =>
-        p.source === 'melody' && p.id === state.openPatternIds.melody ? { ...p, content: pianoRoll.clip } : p,
+        p.source === 'melody' && p.id === state.openPatternIds.melody ? { ...p, content, instrument } : p,
       );
       return { ...state, pianoRoll, patterns };
     }
@@ -114,8 +116,12 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         const content = action.copy ? pattern : createEmptyPattern(pattern.length, Object.keys(pattern.tracks));
         added = { ...base, source: 'drums', content };
       } else {
-        const { clip } = state.pianoRoll;
-        added = { ...base, source: 'melody', content: action.copy ? clip : createEmptyClip(clip.length) };
+        const { clip, instrument } = state.pianoRoll;
+        // Every melody has an instrument of its own, so changing one's sound leaves the others alone.
+        const id = `instrument-${action.id}`;
+        added = action.copy
+          ? { ...base, source: 'melody', content: clip, instrument: { ...instrument, id } }
+          : { ...base, source: 'melody', content: createEmptyClip(clip.length), instrument: createInstrument(id) };
       }
       return openPattern({ ...state, patterns: [...state.patterns, added] }, added);
     }

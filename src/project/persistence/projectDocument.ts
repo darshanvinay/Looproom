@@ -1,4 +1,17 @@
-import { MAX_BPM, MAX_VELOCITY, MIN_BPM, type MelodyClip, type Note, type Pattern, type TrackSource } from '../../engine';
+import {
+  INSTRUMENT_LIMITS,
+  MAX_BPM,
+  MAX_VELOCITY,
+  MIN_BPM,
+  WAVEFORMS,
+  type InstrumentConfig,
+  type MelodyClip,
+  type Note,
+  type Pattern,
+  type SamplerSettings,
+  type SynthSettings,
+  type TrackSource,
+} from '../../engine';
 import {
   MAX_STEPS,
   MAX_TRACKS,
@@ -12,6 +25,7 @@ import {
 import { HIGHEST_PITCH, LOWEST_PITCH, createInitialPianoRoll } from '../../pianoRoll/pianoRollState';
 import { INSTRUMENTS } from '../../sequencer/instruments';
 import { DEFAULT_VOLUME } from '../../sequencer/sequencerState';
+import { createInstrument } from '../../sounds/sound';
 import type { LibraryPattern, ProjectState } from '../projectState';
 
 /**
@@ -23,7 +37,7 @@ import type { LibraryPattern, ProjectState } from '../projectState';
  * derived from it on load. Selections aren't saved.
  */
 export const PROJECT_FORMAT = 'looproom-project';
-export const PROJECT_VERSION = 1;
+export const PROJECT_VERSION = 2;
 
 export interface ProjectDocument {
   format: typeof PROJECT_FORMAT;
@@ -31,7 +45,7 @@ export interface ProjectDocument {
   bpm: number;
   /** Linear volume per drum instrument, 0..1. */
   instrumentVolumes: Readonly<Record<string, number>>;
-  melodyVolume: number;
+  /** Imported sounds are referred to by `asset:` address. Their audio is not in here. */
   patterns: readonly LibraryPattern[];
   arrangement: Pick<ArrangementState, 'tracks' | 'clips' | 'loop'>;
   /** Where the user was. Not part of the music, so bad values here fall back to defaults. */
@@ -47,7 +61,6 @@ export function toDocument(project: ProjectState): ProjectDocument {
     version: PROJECT_VERSION,
     bpm: project.sequencer.bpm,
     instrumentVolumes: project.sequencer.volumes,
-    melodyVolume: project.pianoRoll.volume,
     patterns: project.patterns,
     arrangement: { tracks, clips, loop },
     view: { openPatternIds: project.openPatternIds, cursor, snap, barWidth },
@@ -128,9 +141,10 @@ function uniqueIds(items: readonly { id: string }[], path: string): void {
 }
 
 function readDocument(data: unknown): ProjectState {
-  const doc = object(data, 'project');
+  let doc = object(data, 'project');
   if (doc.format !== PROJECT_FORMAT) fail('not a Looproom project');
   // When the format changes: bump PROJECT_VERSION and upgrade older documents here, before reading them.
+  if (doc.version === 1) doc = upgradeFromVersion1(doc);
   if (doc.version !== PROJECT_VERSION) fail(`unsupported version ${String(doc.version)}`);
 
   const bpm = whole(doc.bpm, 'bpm', MIN_BPM, MAX_BPM);
@@ -142,10 +156,10 @@ function readDocument(data: unknown): ProjectState {
       savedVolumes[id] === undefined ? DEFAULT_VOLUME : number(savedVolumes[id], `instrumentVolumes.${id}`, 0, 1),
     ]),
   );
-  const melodyVolume = number(doc.melodyVolume, 'melodyVolume', 0, 1);
 
   const patterns = list(doc.patterns, 'patterns').map((p, i) => readPattern(p, `patterns[${i}]`));
   uniqueIds(patterns, 'patterns');
+  uniqueIds(patterns.flatMap((p) => (p.source === 'melody' ? [p.instrument] : [])), 'instruments');
 
   const saved = object(doc.arrangement, 'arrangement');
   const tracks = readTracks(saved.tracks);
@@ -166,7 +180,7 @@ function readDocument(data: unknown): ProjectState {
     openPatternIds: { drums: openDrums.id, melody: openMelody.id },
     // The editors share their pattern object with the library, as projectReducer expects.
     sequencer: { pattern: openDrums.content, bpm, volumes },
-    pianoRoll: { ...createInitialPianoRoll(), clip: openMelody.content, volume: melodyVolume },
+    pianoRoll: { ...createInitialPianoRoll(), clip: openMelody.content, instrument: openMelody.instrument },
     arrangement: {
       ...defaults,
       tracks,
@@ -177,6 +191,17 @@ function readDocument(data: unknown): ProjectState {
       barWidth: inRange(view.barWidth, ZOOM_LEVELS[0], ZOOM_LEVELS.at(-1)!, defaults.barWidth),
     },
   };
+}
+
+/** In version 1 every melody played the same synth, at one volume for all of them. */
+function upgradeFromVersion1({ melodyVolume, ...doc }: Fields): Fields {
+  const volume = number(melodyVolume, 'melodyVolume', 0, 1);
+  const patterns = list(doc.patterns, 'patterns').map((value, i) => {
+    const pattern = object(value, `patterns[${i}]`);
+    if (pattern.source !== 'melody') return pattern;
+    return { ...pattern, instrument: { ...createInstrument(`instrument-${String(pattern.id)}`), volume } };
+  });
+  return { ...doc, version: 2, patterns };
 }
 
 function isObject(value: unknown): value is Fields {
@@ -193,7 +218,12 @@ function readPattern(value: unknown, path: string): LibraryPattern {
   const content = object(saved.content, `${path}.content`);
   return source(saved.source, `${path}.source`) === 'drums'
     ? { ...base, source: 'drums', content: readDrums(content, path) }
-    : { ...base, source: 'melody', content: readMelody(content, path) };
+    : {
+        ...base,
+        source: 'melody',
+        content: readMelody(content, path),
+        instrument: readInstrument(saved.instrument, `${path}.instrument`),
+      };
 }
 
 function readDrums(content: Fields, path: string): Pattern {
@@ -228,6 +258,79 @@ function readMelody(content: Fields, path: string): MelodyClip {
   });
   uniqueIds(notes, `${path}.notes`);
   return { length, notes };
+}
+
+const MAX_INSTRUMENT_PARTS = 128;
+
+function parts(value: unknown, path: string): readonly unknown[] {
+  const items = list(value, path);
+  return items.length <= MAX_INSTRUMENT_PARTS ? items : fail(`${path} is too long`);
+}
+
+function readInstrument(value: unknown, path: string): InstrumentConfig {
+  const saved = object(value, path);
+  const base = {
+    id: text(saved.id, `${path}.id`),
+    name: text(saved.name, `${path}.name`),
+    volume: within(saved.volume, `${path}.volume`, 'level'),
+  };
+  const settings = object(saved.settings, `${path}.settings`);
+  switch (saved.type) {
+    case 'synth':
+      return { ...base, type: 'synth', presetId: text(saved.presetId, `${path}.presetId`), settings: readSynth(settings, path) };
+    case 'sampler':
+      return { ...base, type: 'sampler', settings: readSampler(settings, path) };
+    default:
+      return fail(`${path} is not a known type`);
+  }
+}
+
+function within(value: unknown, path: string, limit: keyof typeof INSTRUMENT_LIMITS): number {
+  const [min, max] = INSTRUMENT_LIMITS[limit];
+  return number(value, path, min, max);
+}
+
+function readSynth(settings: Fields, path: string): SynthSettings {
+  const envelope = object(settings.envelope, `${path}.envelope`);
+  return {
+    oscillators: parts(settings.oscillators, `${path}.oscillators`).map((item, i) => {
+      const at = `${path}.oscillators[${i}]`;
+      const oscillator = object(item, at);
+      return {
+        waveform: WAVEFORMS.find((w) => w === oscillator.waveform) ?? fail(`${at} has an unknown waveform`),
+        transpose: within(oscillator.transpose, `${at}.transpose`, 'transpose'),
+        level: within(oscillator.level, `${at}.level`, 'level'),
+      };
+    }),
+    envelope: {
+      attack: within(envelope.attack, `${path}.attack`, 'time'),
+      decay: within(envelope.decay, `${path}.decay`, 'time'),
+      sustain: within(envelope.sustain, `${path}.sustain`, 'level'),
+      release: within(envelope.release, `${path}.release`, 'time'),
+    },
+    brightness: within(settings.brightness, `${path}.brightness`, 'brightness'),
+    resonance: within(settings.resonance, `${path}.resonance`, 'resonance'),
+  };
+}
+
+function readSampler(settings: Fields, path: string): SamplerSettings {
+  return {
+    zones: parts(settings.zones, `${path}.zones`).map((item, i) => {
+      const at = `${path}.zones[${i}]`;
+      const zone = object(item, at);
+      return {
+        sample: text(zone.sample, `${at}.sample`),
+        rootPitch: within(zone.rootPitch, `${at}.rootPitch`, 'pitch'),
+        lowPitch: within(zone.lowPitch, `${at}.lowPitch`, 'pitch'),
+        highPitch: within(zone.highPitch, `${at}.highPitch`, 'pitch'),
+        lowVelocity: within(zone.lowVelocity, `${at}.lowVelocity`, 'velocity'),
+        highVelocity: within(zone.highVelocity, `${at}.highVelocity`, 'velocity'),
+      };
+    }),
+    attack: within(settings.attack, `${path}.attack`, 'time'),
+    release: within(settings.release, `${path}.release`, 'time'),
+    oneShot: bool(settings.oneShot, `${path}.oneShot`),
+  };
 }
 
 function readTracks(value: unknown): ArrangementTrack[] {

@@ -8,7 +8,19 @@ export {
   type InstrumentId,
   type Pattern,
 } from './pattern';
-export { SampleLoadError, assetUrl, type AssetReader } from './sampleLibrary';
+export { SampleLoadError, assetIdOf, assetUrl, type AssetReader } from './sampleLibrary';
+export {
+  INSTRUMENT_LIMITS,
+  WAVEFORMS,
+  createSamplerSettings,
+  fitInstrument,
+  samplesOf,
+  type InstrumentConfig,
+  type SampleZone,
+  type SamplerSettings,
+  type SynthSettings,
+} from './instrumentConfig';
+export { DEFAULT_PRESET, SYNTH_PRESETS, type SynthPreset } from './presets';
 export { MIN_BPM, MAX_BPM } from './timing';
 export {
   MAX_VELOCITY,
@@ -25,6 +37,7 @@ export {
   songEventsAtStep,
   songLength,
   type LoopRange,
+  type MelodySongClip,
   type Song,
   type SongClip,
   type SongTrack,

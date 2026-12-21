@@ -7,13 +7,23 @@ import type { PianoRollState } from './pianoRollState';
  * The slice of the engine the piano roll uses. Taking a Pick instead of the
  * class lets tests pass a plain fake, same as the sequencer.
  */
-export type PianoRollEngine = Pick<AudioEngine, 'setMelody' | 'setMelodyVolume' | 'previewNote' | 'playheadPosition'>;
+export type PianoRollEngine = Pick<
+  AudioEngine,
+  | 'setMelody'
+  | 'setMelodyInstrument'
+  | 'previewNote'
+  | 'noteOn'
+  | 'noteOff'
+  | 'previewSample'
+  | 'auditionInstrument'
+  | 'playheadPosition'
+>;
 
-/** Push the clip and volume to the engine whenever they change. */
+/** Push the clip and its instrument to the engine whenever they change. */
 export function useMelodySync(engine: PianoRollEngine, state: PianoRollState): void {
-  const { clip, volume } = state;
+  const { clip, instrument } = state;
   useEffect(() => engine.setMelody(clip), [engine, clip]);
-  useEffect(() => engine.setMelodyVolume(volume), [engine, volume]);
+  useEffect(() => engine.setMelodyInstrument(instrument), [engine, instrument]);
 }
 
 /**

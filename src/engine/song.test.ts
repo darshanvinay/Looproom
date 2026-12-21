@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createInstrument } from '../sounds/sound';
 import type { MelodyClip } from './melody';
 import { stepsFromString } from './pattern';
 import { advancePosition, effectiveGain, songEventsAtStep, songLength, type Song, type SongTrack } from './song';
@@ -6,6 +7,7 @@ import { advancePosition, effectiveGain, songEventsAtStep, songLength, type Song
 const mix = { muted: false, soloed: false, volume: 0.8 };
 const beat = { length: 4, tracks: { kick: stepsFromString('x---'), hat: stepsFromString('x-x-') } };
 const tune: MelodyClip = { length: 8, notes: [{ id: 'a', pitch: 60, start: 2, duration: 6, velocity: 100 }] };
+const instrument = createInstrument('tune-synth');
 const drums = (...clips: [start: number, length: number][]): SongTrack => ({
   ...mix,
   id: 'drums',
@@ -16,7 +18,7 @@ const melody = (...clips: [start: number, length: number][]): SongTrack => ({
   ...mix,
   id: 'melody',
   source: 'melody',
-  clips: clips.map(([start, length]) => ({ start, length, content: tune })),
+  clips: clips.map(([start, length]) => ({ start, length, content: tune, instrument })),
 });
 const song = (...tracks: SongTrack[]): Song => ({ tracks });
 
@@ -43,7 +45,7 @@ describe('song', () => {
   it('gives events from every track at the same step', () => {
     const events = songEventsAtStep(song(drums([2, 4]), melody([0, 8])), 2);
     expect(events.hits).toEqual(['kick', 'hat']);
-    expect(events.notes).toHaveLength(1);
+    expect(events.notes).toMatchObject([{ trackId: 'melody', instrumentId: 'tune-synth' }]);
     const two = songEventsAtStep(song(melody([0, 8]), { ...melody([0, 8]), id: 'second' }), 2);
     expect(two.notes.map((n) => n.trackId)).toEqual(['melody', 'second']);
   });
