@@ -51,6 +51,27 @@ export class FakeGain extends FakeNode {
   readonly gain = new FakeParam();
 }
 
+export class FakeDelay extends FakeNode {
+  readonly delayTime = new FakeParam();
+}
+
+export class FakeConvolver extends FakeNode {
+  normalize = true;
+  buffer: { length: number } | null = null;
+}
+
+/** Stub the global `AudioWorkletNode` with this, and give the context an `audioWorklet`. */
+export class FakeWorkletNode extends FakeNode {
+  static made: FakeWorkletNode[] = [];
+  readonly parameters = new Map<string, FakeParam>();
+  readonly port = { onmessage: null as ((e: { data: unknown }) => void) | null, sent: [] as unknown[], postMessage: (m: unknown) => void this.port.sent.push(m) };
+  constructor() {
+    super();
+    for (const name of ['threshold', 'ratio', 'knee', 'attack', 'release']) this.parameters.set(name, new FakeParam());
+    FakeWorkletNode.made.push(this);
+  }
+}
+
 export class FakePanner extends FakeNode {
   readonly pan = new FakeParam();
 }
@@ -146,6 +167,10 @@ export class FakeAudioContext {
   readonly panners: FakePanner[] = [];
   readonly shapers: FakeShaper[] = [];
   readonly splitters: FakeNode[] = [];
+  readonly mergers: FakeNode[] = [];
+  readonly delays: FakeDelay[] = [];
+  readonly convolvers: FakeConvolver[] = [];
+  audioWorklet?: { addModule: (url: string) => Promise<void> };
   readonly analysers: FakeAnalyser[] = [];
 
   createGain(): FakeGain {
@@ -165,7 +190,23 @@ export class FakeAudioContext {
   }
   /** Every node made so far, except voices and the destination. */
   get nodes(): FakeNode[] {
-    return [...this.gains, ...this.filters, ...this.panners, ...this.shapers, ...this.splitters];
+    const { gains, filters, panners, shapers, splitters, mergers, delays, convolvers } = this;
+    return [...gains, ...filters, ...panners, ...shapers, ...splitters, ...mergers, ...delays, ...convolvers];
+  }
+  createDelay(): FakeDelay {
+    const delay = new FakeDelay();
+    this.delays.push(delay);
+    return delay;
+  }
+  createConvolver(): FakeConvolver {
+    const convolver = new FakeConvolver();
+    this.convolvers.push(convolver);
+    return convolver;
+  }
+  createChannelMerger(): FakeNode {
+    const merger = new FakeNode();
+    this.mergers.push(merger);
+    return merger;
   }
 
   createWaveShaper(): FakeShaper {

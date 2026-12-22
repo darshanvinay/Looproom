@@ -5,7 +5,7 @@ import { createInitialProject, projectReducer, type ProjectAction, type ProjectS
 import { UNITY_POSITION, formatDecibels, formatPan, meterFill, positionToVolume, volumeToPosition } from './decibels';
 import { EFFECT_TYPES, paramsOf } from '../engine';
 import { fromPosition, toPosition } from './effectControls';
-import { MAX_CHANNELS, MAX_EFFECTS, effectsOf, type MixerAction } from './mixerState';
+import { MAX_CHANNELS, MAX_EFFECTS, MAX_SENDS, effectsOf, type MixerAction } from './mixerState';
 import { openMelodyChannel, routedSources } from './routing';
 
 const mixer = (action: MixerAction): ProjectAction => ({ type: 'mixer', action });
@@ -155,6 +155,50 @@ describe('effects', () => {
         for (const value of [param.min, param.initial, param.max]) expect(fromPosition(param, toPosition(param, value))).toBeCloseTo(value, 6);
       }
     }
+  });
+});
+
+describe('sends', () => {
+  const addSend = (id: string, type: 'reverb' | 'delay' = 'reverb'): ProjectAction =>
+    mixer({ type: 'addSend', id, name: 'Reverb', effect: { id: `${id}-fx`, type } });
+  const amount = (sendId: string, value: number, channelId = 'channel-drums'): ProjectAction =>
+    mixer({ type: 'setSendAmount', channelId, sendId, amount: value });
+
+  it('start with only the effect in them, and get a name of their own', () => {
+    const { sends } = run([addSend('a'), addSend('b', 'delay')]).mixer;
+    expect(sends.map((s) => [s.name, s.effects[0]!.type])).toEqual([['Reverb', 'reverb'], ['Reverb 2', 'delay']]);
+    expect(sends.map((s) => s.effects[0]!.settings)).toEqual([expect.objectContaining({ mix: 1 }), expect.objectContaining({ mix: 1 })]);
+    const more = run([addSend('a'), mixer({ type: 'addEffect', channelId: 'a', id: 'x', effect: 'delay' }), mixer({ type: 'addEffect', channelId: 'channel-drums', id: 'y', effect: 'delay' })]);
+    expect(effectsOf(more.mixer, 'a')[1]!.settings).toMatchObject({ mix: 1 });
+    expect(effectsOf(more.mixer, 'channel-drums')[0]!.settings).toMatchObject({ mix: 0.25 });
+  });
+
+  it('take an amount from each channel, which is gone at zero', () => {
+    const sent = run([addSend('a'), amount('a', 0.4), amount('a', 7, 'channel-melody')]);
+    expect(sent.mixer.channels.map((c) => c.sends)).toEqual([[{ id: 'a', amount: 0.4 }], [{ id: 'a', amount: 1 }]]);
+    expect(run([amount('a', 0)], sent).mixer.channels[0]!.sends).toEqual([]);
+    expect(run([amount('gone', 0.5), amount('a', NaN)], sent)).toBe(sent);
+  });
+
+  it('cannot be fed by the playlist or by each other, so there are no loops', () => {
+    const state = run([addSend('a'), addSend('b')]);
+    const tried = run([route('track', 'drums', 'a'), route('drum', 'kick', 'a'), amount('a', 0.5, 'b'), amount('a', 0.5, 'master')], state);
+    expect(tried.arrangement).toEqual(state.arrangement);
+    expect(tried.mixer).toEqual(state.mixer);
+  });
+
+  it('leave nothing behind when deleted, and can be undone', () => {
+    let state = createHistory(run([addSend('a'), amount('a', 0.4)]));
+    const before = state.project;
+    state = historyReducer(state, { type: 'edit', actions: [mixer({ type: 'removeSend', id: 'a' })], at: 0 });
+    expect(JSON.stringify(state.project.mixer)).not.toContain('"a"');
+    state = historyReducer(state, { type: 'undo' });
+    expect(state.project).toEqual(before);
+  });
+
+  it('are limited', () => {
+    const full = run(Array.from({ length: MAX_SENDS + 2 }, (_, i) => addSend(`s${i}`)));
+    expect(full.mixer.sends).toHaveLength(MAX_SENDS);
   });
 });
 

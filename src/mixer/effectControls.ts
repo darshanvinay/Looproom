@@ -2,7 +2,13 @@ import { EFFECTS, type EffectType, type NumberParam } from '../engine';
 
 /** How effect settings are named, written and put on a knob. Pure functions. */
 
-export const EFFECT_NAMES: Record<EffectType, string> = { eq: 'EQ', distortion: 'Distortion' };
+export const EFFECT_NAMES: Record<EffectType, string> = {
+  eq: 'EQ',
+  compressor: 'Compressor',
+  distortion: 'Distortion',
+  delay: 'Delay',
+  reverb: 'Reverb',
+};
 
 export function toPosition({ min, max, scale }: NumberParam, value: number): number {
   return scale === 'log' ? Math.log(value / min) / Math.log(max / min) : (value - min) / (max - min);
@@ -19,6 +25,8 @@ export const formatGain = (db: number) => {
   return `${rounded > 0 ? '+' : ''}${rounded.toFixed(1)} dB`;
 };
 export const formatPercent = (part: number) => `${Math.round(part * 100)}%`;
+export const formatTime = (seconds: number) => (seconds < 1 ? `${+(seconds * 1000).toFixed(seconds < 0.01 ? 1 : 0)} ms` : `${seconds.toFixed(1)} s`);
+export const formatRatio = (ratio: number) => `${ratio.toFixed(1)}:1`;
 export const formatWidth = (q: number) => `Q ${q.toFixed(1)}`;
 
 type EqName = keyof (typeof EFFECTS)['eq'];

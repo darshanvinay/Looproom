@@ -33,11 +33,12 @@ import {
   MAX_CHANNELS,
   MAX_EFFECTS,
   MAX_NAME_LENGTH,
+  MAX_SENDS,
   channelExists,
   channelIdOf,
   colorOf,
   createChannel,
-  type MixerChannel,
+  type MixerSend,
   type MixerState,
 } from '../../mixer/mixerState';
 import { HIGHEST_PITCH, LOWEST_PITCH, MIN_DURATION, createInitialPianoRoll, onGrid } from '../../pianoRoll/pianoRollState';
@@ -66,18 +67,8 @@ export interface ProjectDocument {
   /** Imported sounds are referred to by `asset:` address. Their audio is not in here. */
   patterns: readonly LibraryPattern[];
   arrangement: Pick<ArrangementState, 'tracks' | 'clips' | 'loop'>;
-  /**
-   * The empty lists are places kept for send channels, and must be empty: a
-   * project from a later version of the app is refused rather than opened
-   * without its sends, which the next autosave would then lose. An effect this
-   * version doesn't know is refused for the same reason.
-   */
-  mixer: {
-    master: MixerState['master'];
-    channels: readonly (MixerChannel & { sends: readonly [] })[];
-    sends: readonly [];
-    drumRoutes: MixerState['drumRoutes'];
-  };
+  /** An effect this version doesn't know is refused: the next autosave would lose it. */
+  mixer: MixerState;
   /** Where the user was. Not part of the music, so bad values here fall back to defaults. */
   view: Pick<ArrangementState, 'cursor' | 'snap' | 'barWidth'> & Pick<ProjectState, 'openPatternIds'>;
 }
@@ -86,7 +77,6 @@ export type ParseResult = { ok: true; project: ProjectState } | { ok: false; rea
 
 export function toDocument(project: ProjectState): ProjectDocument {
   const { tracks, clips, loop, cursor, snap, barWidth } = project.arrangement;
-  const { master, channels, drumRoutes } = project.mixer;
   return {
     format: PROJECT_FORMAT,
     version: PROJECT_VERSION,
@@ -94,12 +84,7 @@ export function toDocument(project: ProjectState): ProjectDocument {
     instrumentVolumes: project.sequencer.volumes,
     patterns: project.patterns,
     arrangement: { tracks, clips, loop },
-    mixer: {
-      master,
-      channels: channels.map((c) => ({ ...c, sends: [] })),
-      sends: [],
-      drumRoutes,
-    },
+    mixer: project.mixer,
     view: { openPatternIds: project.openPatternIds, cursor, snap, barWidth },
   };
 }
@@ -241,7 +226,7 @@ function upgradeFromVersion3(doc: Fields): Fields {
     const { volume, soloed, ...track } = object(value, path);
     const channelId = channelIdOf(text(track.id, `${path}.id`));
     const name = text(track.name, `${path}.name`).slice(0, MAX_NAME_LENGTH);
-    channels.push({ ...createChannel(channelId, name, colorOf(source(track.source, path))), volume, soloed, sends: [] });
+    channels.push({ ...createChannel(channelId, name, colorOf(source(track.source, path))), volume, soloed });
     return { ...track, channelId };
   });
   const mixer = { master: { volume: 1, effects: [] }, channels, sends: [], drumRoutes: {} };
@@ -267,10 +252,6 @@ function inRange(value: unknown, min: number, max: number, fallback: number): nu
   return typeof value === 'number' && value >= min && value <= max ? value : fallback;
 }
 
-function empty(value: unknown, path: string): void {
-  if (list(value, path).length > 0) fail(`${path} needs a newer version of Looproom`);
-}
-
 function readEffects(value: unknown, path: string): EffectConfig[] {
   const effects = list(value, path).map((item, i): EffectConfig => {
     const at = `${path}[${i}]`;
@@ -293,11 +274,8 @@ function readEffects(value: unknown, path: string): EffectConfig[] {
 function readMixer(value: unknown): MixerState {
   const saved = object(value, 'mixer');
   const master = object(saved.master, 'mixer.master');
-  empty(saved.sends, 'mixer.sends');
-  const channels = list(saved.channels, 'mixer.channels').map((item, i): MixerChannel => {
-    const path = `mixer.channels[${i}]`;
+  const readBase = (item: unknown, path: string): MixerSend => {
     const channel = object(item, path);
-    empty(channel.sends, `${path}.sends`);
     const name = text(channel.name, `${path}.name`);
     if (name.length > MAX_NAME_LENGTH) fail(`${path}.name is too long`);
     return {
@@ -310,8 +288,21 @@ function readMixer(value: unknown): MixerState {
       soloed: bool(channel.soloed, `${path}.soloed`),
       effects: readEffects(channel.effects, `${path}.effects`),
     };
+  };
+  const sends = list(saved.sends, 'mixer.sends').map((item, i) => readBase(item, `mixer.sends[${i}]`));
+  const channels = list(saved.channels, 'mixer.channels').map((item, i) => {
+    const path = `mixer.channels[${i}]`;
+    const amounts = list(object(item, path).sends, `${path}.sends`).map((value, k) => {
+      const at = `${path}.sends[${k}]`;
+      const { id, amount } = object(value, at);
+      const send = sends.find((s) => s.id === id) ?? fail(`${at} goes to a missing send`);
+      return { id: send.id, amount: amount === 0 ? fail(`${at} sends nothing`) : number(amount, `${at}.amount`, 0, 1) };
+    });
+    uniqueIds(amounts, `${path}.sends`);
+    return { ...readBase(item, path), sends: amounts };
   });
-  uniqueIds([{ id: MASTER_ID }, ...channels], 'mixer.channels');
+  uniqueIds([{ id: MASTER_ID }, ...channels, ...sends], 'mixer.channels');
+  if (sends.length > MAX_SENDS) fail('there are too many sends');
   if (channels.length > MAX_CHANNELS) fail('there are too many mixer channels');
   const mixer: MixerState = {
     master: {
@@ -319,6 +310,7 @@ function readMixer(value: unknown): MixerState {
       effects: readEffects(master.effects, 'mixer.master.effects'),
     },
     channels,
+    sends,
     drumRoutes: {},
   };
   const routes = object(saved.drumRoutes, 'mixer.drumRoutes');

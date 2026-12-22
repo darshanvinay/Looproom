@@ -8,7 +8,8 @@ drum sounds, melodies, recordings ─► SourceOutput ─► channel ─► Mast
 metronome, sounds being tried ──────────────────────────────────────────► speakers
 
 channel:  input (stereo) ─► effects ─► fader ─► pan ─► gate (mute, solo) ─► Master
-                                                         └► meter, only while the mixer is open
+                                                    │    └► meter, only while the mixer is open
+                                                    └► send levels ─► send channels ─► Master
 ```
 
 ## Rules
@@ -26,6 +27,22 @@ channel:  input (stereo) ─► effects ─► fader ─► pan ─► gate (mut
   only. The mixer's silences a channel. Mute wins over solo.
 - **The metronome and previews from the browser skip the mixer.** Piano keys and
   drum names go through it.
+
+## Sends
+
+A send channel holds an effect that several channels share, such as one reverb.
+Each channel has an amount for each send, taken after its fader and pan.
+
+- **There are no loops,** because the data can't describe one: channels feed sends
+  and the Master, and sends feed only the Master. Tracks can't play through a send.
+- **A new send starts with a reverb or delay at 100% mix.** The sound itself already
+  goes from its channel to the Master, so sending it too would double it.
+- **An amount of zero is no connection.**
+- **Solo:** a soloed channel is heard with what it sends, but not with what others
+  send to the same place. A soloed send is heard with everything sent to it, but
+  without the channels themselves. Mute closes everything a channel feeds. All of
+  this is `openPaths` in `mixerConfig.ts`.
+- **A deleted channel or send fades out** before it's disconnected.
 
 ## Decisions
 
@@ -54,9 +71,10 @@ used by tests. The other tests use the fakes and check connections.
 
 ```
 src/engine/mixer/
-  mixerConfig.ts    Settings the engine needs, mute and solo rules (pure)
+  mixerConfig.ts    Settings the engine needs, and which connections are open (pure)
   mixer.ts          Channel strips by id, and the Master
   channelStrip.ts   The nodes of one channel
+  sendLevel.ts      How much of a channel goes to a send
   sourceOutput.ts   Where one sound leaves its track
   patch.ts          A cable that can be moved
   meter.ts          Peak levels
@@ -65,7 +83,7 @@ src/mixer/
   mixerState.ts     Channels with names and colours, reducer (pure)
   routing.ts        What plays through which channel (pure)
   decibels.ts       Fader curve and texts (pure)
-  Mixer.tsx, ChannelPanel.tsx, LevelMeter.tsx
+  Mixer.tsx, ChannelPanel.tsx, SendAmounts.tsx, LevelMeter.tsx
   ChannelSelect.tsx The drop-down in the piano roll and channel rack
 ```
 
@@ -74,5 +92,5 @@ channels of added and removed tracks, and deleting a channel.
 
 ## Not built yet
 
-Send channels. The saved format has empty places for them, see
-[persistence.md](persistence.md).
+Group channels (channels that feed other channels), automation and sidechain
+compression.

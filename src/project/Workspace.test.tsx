@@ -38,6 +38,8 @@ function createFakeEngine() {
     setMixer: vi.fn((mixer: MixerConfig) => void (engine.mixer = mixer)),
     setMelodyChannel: vi.fn(),
     watchLevels: vi.fn(() => () => {}),
+    reductionOf: vi.fn((_channel: string, _effect: string) => null as number | null),
+    silenceEffects: vi.fn(),
     levelsOf: vi.fn((_id: string) => null as Levels | null),
     setLoop: vi.fn((loop: LoopRange | null) => void (engine.loop = loop)),
     setBpm: vi.fn((bpm: number) => void (engine.bpm = bpm)),
@@ -272,6 +274,27 @@ describe('Workspace', () => {
           expect(effects()).toHaveLength(2);
         });
 
+        it('has controls for every effect', async () => {
+          const last = () => effects().at(-1)!.settings;
+          pick('Add effect', 'compressor');
+          slide('Ratio', '1');
+          expect(last()).toMatchObject({ ratio: 20 });
+          engine.reductionOf.mockReturnValue(12);
+          await nextFrames();
+          expect(screen.getByTestId('reduction').style.transform).toBe('scaleY(0.5)');
+          pick('Add effect', 'delay');
+          expect(screen.queryByRole('slider', { name: 'Free time' })).toBeNull();
+          fireEvent.change(screen.getByRole('combobox', { name: 'Time' }), { target: { value: 'free' } });
+          slide('Free time', '1');
+          click(/More/);
+          fireEvent.click(screen.getByRole('checkbox', { name: 'Ping-pong' }));
+          expect(last()).toMatchObject({ time: 'free', freeTime: 2, pingPong: 'on' });
+          pick('Add effect', 'reverb');
+          slide('Size', '1');
+          slide('Decay', '0');
+          expect(last()).toMatchObject({ size: 1, decay: 0.2 });
+        });
+
         it('turns off, moves and deletes one, with undo', () => {
           click('Distortion on');
           expect(effects().map((e) => e.enabled)).toEqual([true, false]);
@@ -308,6 +331,28 @@ describe('Workspace', () => {
           undo();
           expect(effects()[0]!.settings).toMatchObject({ mid2Frequency: 1000, mid2Gain: 0 });
         });
+      });
+
+      it('shares one reverb between channels with a send', () => {
+        const slide = (name: string, value: string) => fireEvent.change(screen.getByRole('slider', { name }), { target: { value } });
+        pick('Add send', 'reverb');
+        const [send] = engine.mixer!.sends;
+        expect(send).toMatchObject({ name: 'Reverb', effects: [{ type: 'reverb', settings: { mix: 1 } }] });
+        expect(screen.queryByRole('region', { name: 'Playing here' })).toBeNull();
+        slide('Drums amount', '0.5');
+        click('Melody');
+        slide('Send to Reverb', '0.2');
+        expect(channels().map((c) => c.sends)).toEqual([[{ id: send!.id, amount: 0.5 }], [{ id: send!.id, amount: 0.2 }]]);
+        click('Reverb');
+        click('Delete Reverb');
+        expect(screen.getByRole('note').textContent).toMatch(/louder/);
+        click('Delete send');
+        expect(engine.mixer!.sends).toEqual([]);
+        expect(channels().every((c) => c.sends.length === 0)).toBe(true);
+        undo();
+        undo();
+        expect(engine.mixer!.sends).toHaveLength(1);
+        expect(channels()[1]!.sends).toHaveLength(1);
       });
 
       it('gives a drum sound a channel of its own from the channel rack, in one step', () => {
@@ -887,7 +932,6 @@ describe('Workspace', () => {
     beforeEach(() => click('Channel rack'));
 
     it('plays and stops the open pattern, with buttons or the space bar', async () => {
-      expect(button('Stop')).toHaveProperty('disabled', true);
       await act(async () => click('Play'));
       expect(engine.start).toHaveBeenCalledTimes(1);
       expect(button('Play')).toHaveProperty('disabled', true);
@@ -897,6 +941,14 @@ describe('Workspace', () => {
       expect(engine.isPlaying).toBe(true);
       fireEvent.keyDown(document.body, { code: 'Space' });
       expect(engine.isPlaying).toBe(false);
+    });
+
+    it('silences what still rings when Stop is pressed again', async () => {
+      await act(async () => click('Play'));
+      click('Stop');
+      expect(engine.silenceEffects).not.toHaveBeenCalled();
+      click('Stop');
+      expect(engine.silenceEffects).toHaveBeenCalledTimes(1);
     });
 
     it('stays stopped if Stop wins while Play is still starting', async () => {

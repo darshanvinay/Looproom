@@ -23,7 +23,7 @@ import {
   type Song,
 } from './song';
 import { createDefaultTicker, type Ticker } from './ticker';
-import { clampBpm, secondsPerStep } from './timing';
+import { DEFAULT_BPM, clampBpm, secondsPerStep } from './timing';
 import { VoiceSet } from './voices';
 import { waveformPeaks } from './waveform';
 
@@ -137,13 +137,13 @@ export class AudioEngine {
 
   constructor(options: AudioEngineOptions = {}) {
     this.stepsPerBeat = options.stepsPerBeat ?? 4;
-    this.currentBpm = clampBpm(options.bpm ?? 120);
+    this.currentBpm = clampBpm(options.bpm ?? DEFAULT_BPM);
 
     this.contextManager = new AudioContextManager(options.createContext);
     // Creating the context before a user gesture is allowed; it just starts
     // "suspended" (Chrome logs a warning). start() resumes it.
     this.context = this.contextManager.audioContext;
-    this.mixer = new Mixer(this.context, this.context.destination);
+    this.mixer = new Mixer(this.context, this.context.destination, this.currentBpm);
 
     this.samples = new SampleLibrary(this.context, undefined, options.readAsset);
     this.previews = new VoiceSet(this.context, this.context.destination);
@@ -354,6 +354,16 @@ export class AudioEngine {
     return this.mixer.levelsOf(channelId);
   }
 
+  /** How much a compressor turns the sound down now, in dB. Null for other effects. */
+  reductionOf(channelId: string, effectId: string): number | null {
+    return this.mixer.reductionOf(channelId, effectId);
+  }
+
+  /** Cut off echoes and reverb. stop() lets them ring out. */
+  silenceEffects(): void {
+    this.mixer.silence();
+  }
+
   // ── Song (arrangement) ──────────────────────────────────────────────
 
   get playbackMode(): PlaybackMode {
@@ -404,6 +414,7 @@ export class AudioEngine {
   setBpm(bpm: number): void {
     const oldBpm = this.currentBpm;
     this.currentBpm = clampBpm(bpm);
+    this.mixer.setTempo(this.currentBpm);
     const pivot = this.scheduler.setBpm(this.currentBpm);
     // Notes already held must still end on the beat at the new tempo.
     if (pivot !== null) for (const { notes } of this.players()) notes.retime(pivot, oldBpm / this.currentBpm);
@@ -467,7 +478,7 @@ export class AudioEngine {
     this.scheduler.start(this.context.currentTime + START_DELAY_SECONDS);
   }
 
-  /** Stop playback and silence everything already scheduled. */
+  /** Stop playback and silence everything already scheduled. Echoes and reverb ring out, see silenceEffects(). */
   stop(): void {
     this.transportGeneration++;
     this.scheduler.stop();

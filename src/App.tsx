@@ -2,12 +2,11 @@ import { useEffect, useState } from 'react';
 import { AssetLibrary } from './assets/assetLibrary';
 import { createIndexedDbAssetStore } from './assets/indexedDbAssetStore';
 import { createClipboard } from './clipboard/clipboard';
-import { AudioEngine } from './engine';
+import { AudioEngine, DEFAULT_BPM } from './engine';
 import { INSTRUMENTS, STEPS_PER_BEAT } from './sequencer/instruments';
 import { createLocalProjectStore } from './project/persistence/projectStore';
 import { openLastProject, type OpenedProject } from './project/persistence/projectLibrary';
 import { Workspace } from './project/Workspace';
-import { DEFAULT_BPM } from './sequencer/sequencerState';
 
 const clipboard = createClipboard();
 const store = createLocalProjectStore();

@@ -6,25 +6,42 @@ import { Knob } from '../ui/Knob';
 import { MuteLight } from '../ui/MuteLight';
 import { FOCUS, RAISED } from '../ui/styles';
 import { ChannelPanel } from './ChannelPanel';
+import type { ReductionEngine } from './CompressorGraph';
 import { UNITY_POSITION, formatDecibels, formatPan, positionToVolume, volumeToPosition } from './decibels';
+import { EFFECT_NAMES } from './effectControls';
 import { EffectList } from './EffectList';
 import { EffectPanel } from './EffectPanel';
 import { LevelMeter, type MeterEngine } from './LevelMeter';
-import { CHANNEL_COLORS, MAX_CHANNELS, effectsOf, newChannelId, newEffectId, type ChannelChange, type MixerAction } from './mixerState';
+import {
+  CHANNEL_COLORS,
+  MAX_CHANNELS,
+  MAX_SENDS,
+  effectsOf,
+  newChannelId,
+  newEffectId,
+  newSendId,
+  type ChannelChange,
+  type MixerAction,
+  type MixerChannel,
+  type MixerSend,
+} from './mixerState';
+
+/** What a new send can start with. Others can be added to it. */
+const SEND_EFFECTS = ['reverb', 'delay'] as const satisfies readonly EffectType[];
 
 interface MixerProps {
-  engine: MeterEngine;
+  engine: MeterEngine & ReductionEngine;
   project: ProjectState;
   dispatch: ProjectDispatch;
 }
 
-/** The Master and every channel side by side, and the settings of the selected one. */
+/** The Master, every channel and the sends side by side, and the settings of the selected one. */
 export function Mixer({ engine, project, dispatch }: MixerProps) {
-  const { master, channels } = project.mixer;
+  const { master, channels, sends } = project.mixer;
   const [selectedId, setSelectedId] = useState<string>(channels[0]?.id ?? MASTER_ID);
   const nameField = useRef<HTMLInputElement>(null);
   // It may have been deleted, or undone.
-  const selected = channels.find((c) => c.id === selectedId);
+  const selected = [...channels, ...sends].find((c) => c.id === selectedId);
 
   const channelId = selected?.id ?? MASTER_ID;
   const effects = effectsOf(project.mixer, channelId);
@@ -46,6 +63,58 @@ export function Mixer({ engine, project, dispatch }: MixerProps) {
     setSelectedId(id);
   };
 
+  const addSend = (type: EffectType) => {
+    const id = newSendId();
+    edit({ type: 'addSend', id, name: EFFECT_NAMES[type], effect: { id: newEffectId(), type } });
+    setSelectedId(id);
+  };
+
+  const strip = ({ id, name, color, volume, pan, muted, soloed }: MixerChannel | MixerSend) => {
+    const change = (next: ChannelChange) => edit({ type: 'setChannel', id, change: next });
+    return (
+      <Strip
+        key={id}
+        engine={engine}
+        id={id}
+        name={name}
+        color={CHANNEL_COLORS[color]}
+        selected={id === selectedId}
+        onSelect={() => setSelectedId(id)}
+        onRename={() => {
+          setSelectedId(id);
+          // After the panel shows this channel.
+          requestAnimationFrame(() => nameField.current?.select());
+        }}
+        volume={volume}
+        onVolumeChange={(next) => change({ volume: next })}
+        pan={
+          <Knob
+            label={`${name} pan`}
+            value={(pan + 1) / 2}
+            text={formatPan(pan)}
+            onChange={(value) => change({ pan: value * 2 - 1 })}
+            onReset={() => change({ pan: 0 })}
+            fromCentre
+          />
+        }
+      >
+        <MuteLight name={`${name} channel`} muted={muted} onChange={(next) => change({ muted: next })} />
+        <button
+          type="button"
+          aria-label={`Solo ${name}`}
+          aria-pressed={soloed}
+          title={`Solo ${name}`}
+          onClick={() => change({ soloed: !soloed })}
+          className={`h-5 w-6 rounded-sm text-xs font-bold ${FOCUS} ${
+            soloed ? 'bg-solo text-on-accent' : 'bg-lcd text-quiet hover:text-ink'
+          }`}
+        >
+          S
+        </button>
+      </Strip>
+    );
+  };
+
   return (
     <div className="flex min-h-0 flex-1">
       <div className="flex min-w-0 flex-1 overflow-x-auto" role="group" aria-label="Mixer channels">
@@ -60,60 +129,34 @@ export function Mixer({ engine, project, dispatch }: MixerProps) {
           onVolumeChange={(volume) => dispatch({ type: 'mixer', action: { type: 'setMasterVolume', volume } })}
         />
         <div className="w-1.5 shrink-0 bg-edge" />
-        {channels.map((channel) => {
-          const { id, name, color, volume, pan, muted, soloed } = channel;
-          const change = (next: ChannelChange) => dispatch({ type: 'mixer', action: { type: 'setChannel', id, change: next } });
-          return (
-            <Strip
-              key={id}
-              engine={engine}
-              id={id}
-              name={name}
-              color={CHANNEL_COLORS[color]}
-              selected={id === selectedId}
-              onSelect={() => setSelectedId(id)}
-              onRename={() => {
-                setSelectedId(id);
-                // After the panel shows this channel.
-                requestAnimationFrame(() => nameField.current?.select());
-              }}
-              volume={volume}
-              onVolumeChange={(next) => change({ volume: next })}
-              pan={
-                <Knob
-                  label={`${name} pan`}
-                  value={(pan + 1) / 2}
-                  text={formatPan(pan)}
-                  onChange={(value) => change({ pan: value * 2 - 1 })}
-                  onReset={() => change({ pan: 0 })}
-                  fromCentre
-                />
-              }
-            >
-              <MuteLight name={`${name} channel`} muted={muted} onChange={(next) => change({ muted: next })} />
-              <button
-                type="button"
-                aria-label={`Solo ${name}`}
-                aria-pressed={soloed}
-                title={`Solo ${name}`}
-                onClick={() => change({ soloed: !soloed })}
-                className={`h-5 w-6 rounded-sm text-xs font-bold ${FOCUS} ${
-                  soloed ? 'bg-solo text-on-accent' : 'bg-lcd text-quiet hover:text-ink'
-                }`}
-              >
-                S
-              </button>
-            </Strip>
-          );
-        })}
-        <button
-          type="button"
-          disabled={channels.length >= MAX_CHANNELS}
-          onClick={addChannel}
-          className={`m-3 h-8 shrink-0 self-start px-3 whitespace-nowrap disabled:opacity-40 ${RAISED} ${FOCUS}`}
-        >
-          + Add channel
-        </button>
+        {channels.map(strip)}
+        {sends.length > 0 && <div className="w-1.5 shrink-0 bg-edge" />}
+        {sends.map(strip)}
+        <div className="m-3 flex w-32 shrink-0 flex-col gap-2">
+          <button
+            type="button"
+            disabled={channels.length >= MAX_CHANNELS}
+            onClick={addChannel}
+            className={`h-8 disabled:opacity-40 ${RAISED} ${FOCUS}`}
+          >
+            + Add channel
+          </button>
+          <select
+            aria-label="Add send"
+            title="A send is an effect that several channels share. Each one chooses how much of it to have."
+            value=""
+            disabled={sends.length >= MAX_SENDS}
+            onChange={(e) => addSend(e.target.value as EffectType)}
+            className={`h-8 px-2 disabled:opacity-40 ${RAISED} ${FOCUS}`}
+          >
+            <option value="">+ Add send…</option>
+            {SEND_EFFECTS.map((type) => (
+              <option key={type} value={type}>
+                {EFFECT_NAMES[type]}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
       <ChannelPanel project={project} dispatch={dispatch} channel={selected} nameField={nameField}>
         <EffectList
@@ -130,6 +173,8 @@ export function Mixer({ engine, project, dispatch }: MixerProps) {
       {effect && (
         <EffectPanel
           key={effect.id}
+          engine={engine}
+          channelId={channelId}
           effect={effect}
           index={effects.indexOf(effect)}
           count={effects.length}

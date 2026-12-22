@@ -4,14 +4,15 @@ import type { ProjectDispatch } from '../history/useProjectHistory';
 import type { ProjectState } from '../project/projectState';
 import { Icon } from '../ui/Icon';
 import { FOCUS, LCD, RAISED } from '../ui/styles';
-import { CHANNEL_COLORS, COLOR_NAMES, MAX_NAME_LENGTH, type ChannelChange, type MixerChannel } from './mixerState';
+import { CHANNEL_COLORS, COLOR_NAMES, MAX_NAME_LENGTH, type ChannelChange, type MixerChannel, type MixerSend } from './mixerState';
+import { SendAmounts } from './SendAmounts';
 import { routedSources, type RoutedSource } from './routing';
 
 interface ChannelPanelProps {
   project: ProjectState;
   dispatch: ProjectDispatch;
-  /** Undefined for the Master. */
-  channel: MixerChannel | undefined;
+  /** A channel or a send. Undefined for the Master. */
+  channel: MixerChannel | MixerSend | undefined;
   nameField: RefObject<HTMLInputElement | null>;
   /** Its effects, shown under its name. */
   children: ReactNode;
@@ -24,9 +25,13 @@ const GROUPS = [
   ['Melodies', 'melody'],
 ] as const;
 
-/** The selected channel: its name, colour and effects, and what plays through it. */
+/** The selected channel: its name, colour and effects, its sends, and what plays through it. */
 export function ChannelPanel({ project, dispatch, channel, nameField, children }: ChannelPanelProps) {
+  const { channels, sends } = project.mixer;
   const id = channel?.id ?? MASTER_ID;
+  const isSend = sends.some((s) => s.id === id);
+  const setAmount = (channelId: string, sendId: string, amount: number) =>
+    dispatch({ type: 'mixer', action: { type: 'setSendAmount', channelId, sendId, amount } });
   const sources = routedSources(project);
   const here = sources.filter((s) => s.channelId === id);
   const elsewhere = sources.filter((s) => s.channelId !== id);
@@ -38,7 +43,7 @@ export function ChannelPanel({ project, dispatch, channel, nameField, children }
       {channel ? (
         <>
           <NameField key={channel.id} name={channel.name} field={nameField} onRename={(name) => change({ name })} />
-          <div role="group" aria-label="Channel colour" className="flex gap-1">
+          <div role="group" aria-label="Channel colour" className="flex shrink-0 gap-1">
             {COLOR_NAMES.map((color) => (
               <button
                 key={color}
@@ -61,60 +66,92 @@ export function ChannelPanel({ project, dispatch, channel, nameField, children }
 
       {children}
 
-      <section aria-label="Playing here">
-        <h3 className="mb-1 text-xs text-quiet">{channel ? 'Playing here' : 'Playing here without a channel'}</h3>
-        <ul>
-          {here.map((s) => (
-            <li key={keyOf(s)} className="flex h-7 items-center gap-2">
-              <span className="truncate">{s.name}</span>
-              {s.muted && <span className="text-xs whitespace-nowrap text-quiet">muted on the playlist</span>}
-              {(channel || s.source.kind !== 'track') && (
-                <button
-                  type="button"
-                  aria-label={`Take ${s.name} out`}
-                  title={s.source.kind === 'track' ? 'Send it straight to the Master' : "Send it back to its track's channel"}
-                  onClick={() => send(s, null)}
-                  className={`ml-auto flex h-6 w-6 shrink-0 items-center justify-center rounded text-quiet hover:bg-raised-hi hover:text-ink ${FOCUS}`}
-                >
-                  <Icon name="close" size={11} />
-                </button>
-              )}
-            </li>
-          ))}
-          {here.length === 0 && <li className="text-xs text-quiet">Nothing</li>}
-        </ul>
-        <select
-          aria-label="Send something here"
-          value=""
-          onChange={(e) => {
-            const chosen = elsewhere.find((s) => keyOf(s) === e.target.value);
-            if (chosen) send(chosen, id);
-          }}
-          className={`mt-1 h-7 w-full px-1.5 text-xs ${LCD} ${FOCUS}`}
-        >
-          <option value="">Send something here…</option>
-          {GROUPS.map(([label, kind]) => (
-            <optgroup key={kind} label={label}>
-              {elsewhere
-                .filter((s) => s.source.kind === kind)
-                .map((s) => (
-                  <option key={keyOf(s)} value={keyOf(s)}>
-                    {s.name}
-                  </option>
-                ))}
-            </optgroup>
-          ))}
-        </select>
-      </section>
+      {channel && isSend && channel.effects.length === 0 && (
+        <p role="note" className="text-xs text-quiet">
+          Without an effect, this only makes its channels louder.
+        </p>
+      )}
+      {isSend && (
+        <SendAmounts
+          title="Sent here"
+          rows={channels.map((c) => ({
+            id: c.id,
+            name: c.name,
+            label: `${c.name} amount`,
+            amount: c.sends.find((s) => s.id === id)?.amount ?? 0,
+          }))}
+          onChange={(channelId, amount) => setAmount(channelId, id, amount)}
+        />
+      )}
+      {channel && 'sends' in channel && sends.length > 0 && (
+        <SendAmounts
+          title="Sends"
+          rows={sends.map(({ id: sendId, name }) => ({
+            id: sendId,
+            name,
+            label: `Send to ${name}`,
+            amount: channel.sends.find((s) => s.id === sendId)?.amount ?? 0,
+          }))}
+          onChange={(sendId, amount) => setAmount(id, sendId, amount)}
+        />
+      )}
+
+      {!isSend && (
+        <section aria-label="Playing here">
+          <h3 className="mb-1 text-xs text-quiet">{channel ? 'Playing here' : 'Playing here without a channel'}</h3>
+          <ul>
+            {here.map((s) => (
+              <li key={keyOf(s)} className="flex h-7 items-center gap-2">
+                <span className="truncate">{s.name}</span>
+                {s.muted && <span className="text-xs whitespace-nowrap text-quiet">muted on the playlist</span>}
+                {(channel || s.source.kind !== 'track') && (
+                  <button
+                    type="button"
+                    aria-label={`Take ${s.name} out`}
+                    title={s.source.kind === 'track' ? 'Send it straight to the Master' : "Send it back to its track's channel"}
+                    onClick={() => send(s, null)}
+                    className={`ml-auto flex h-6 w-6 shrink-0 items-center justify-center rounded text-quiet hover:bg-raised-hi hover:text-ink ${FOCUS}`}
+                  >
+                    <Icon name="close" size={11} />
+                  </button>
+                )}
+              </li>
+            ))}
+            {here.length === 0 && <li className="text-xs text-quiet">Nothing</li>}
+          </ul>
+          <select
+            aria-label="Send something here"
+            value=""
+            onChange={(e) => {
+              const chosen = elsewhere.find((s) => keyOf(s) === e.target.value);
+              if (chosen) send(chosen, id);
+            }}
+            className={`mt-1 h-7 w-full px-1.5 text-xs ${LCD} ${FOCUS}`}
+          >
+            <option value="">Send something here…</option>
+            {GROUPS.map(([label, kind]) => (
+              <optgroup key={kind} label={label}>
+                {elsewhere
+                  .filter((s) => s.source.kind === kind)
+                  .map((s) => (
+                    <option key={keyOf(s)} value={keyOf(s)}>
+                      {s.name}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </select>
+        </section>
+      )}
 
       {channel && (
         <button
           type="button"
-          title="What plays through it goes to the Master, or back to its track's channel"
-          onClick={() => dispatch({ type: 'mixer', action: { type: 'removeChannel', id: channel.id } })}
+          title={isSend ? 'Its channels go on playing without it' : "What plays through it goes to the Master, or back to its track's channel"}
+          onClick={() => dispatch({ type: 'mixer', action: { type: isSend ? 'removeSend' : 'removeChannel', id: channel.id } })}
           className={`mt-auto h-7 shrink-0 ${RAISED} ${FOCUS}`}
         >
-          Delete channel
+          {isSend ? 'Delete send' : 'Delete channel'}
         </button>
       )}
     </aside>
@@ -143,7 +180,7 @@ function NameField({ name, field, onRename }: { name: string; field: RefObject<H
         if (e.key === 'Enter') e.currentTarget.blur();
         else if (e.key === 'Escape') setText(name);
       }}
-      className={`h-8 w-full px-2 text-[15px] ${LCD} ${FOCUS}`}
+      className={`h-8 w-full shrink-0 px-2 text-[15px] ${LCD} ${FOCUS}`}
     />
   );
 }

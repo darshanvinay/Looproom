@@ -1,4 +1,4 @@
-import { Crossfade } from './crossfade';
+import { Crossfade, sectionOf } from './crossfade';
 import { decibelsToGain, type Effect } from './effect';
 import type { EffectSettings } from './effectConfig';
 import { highCut } from './filters';
@@ -66,7 +66,7 @@ export class Distortion implements Effect<'distortion'> {
 
     this.input.connect(drive);
     this.shape = settings.shape;
-    this.shaper = new Crossfade(context, drive, offsetFilter.node, createShaper(context, SHAPES[this.shape]));
+    this.shaper = new Crossfade(context, drive, offsetFilter.node, sectionOf(createShaper(context, SHAPES[this.shape])));
     offsetFilter.node.connect(this.tone.node);
     this.tone.node.connect(wet);
     wet.connect(this.output);
@@ -86,7 +86,7 @@ export class Distortion implements Effect<'distortion'> {
     if (settings.shape === this.shape) return;
     this.shape = settings.shape;
     // A shaper's curve can be set only once.
-    this.shaper.replace(createShaper(this.context, SHAPES[this.shape]));
+    this.shaper.replace(sectionOf(createShaper(this.context, SHAPES[this.shape])));
   }
 
   dispose(): void {
