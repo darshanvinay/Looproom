@@ -13,6 +13,8 @@ import { MAX_VELOCITY } from './melody';
 
 /** Fade applied by stopAll(), long enough to avoid a click. */
 const STOP_FADE_SECONDS = 0.015;
+/** How long a note takes to end when the next one replaces it. */
+const CUT_OFF_SECONDS = 0.02;
 
 export interface NoteVoice {
   pitch: number;
@@ -27,6 +29,8 @@ export interface NoteVoice {
   oneShot?: boolean;
   /** Started and stopped together. The first one's `ended` event ends the voice. */
   sources: readonly AudioScheduledSourceNode[];
+  /** Starts one of them, if not simply at `start`. */
+  startSource?: (source: AudioScheduledSourceNode, index: number) => void;
   /** The envelope. Already connected to the output. */
   amp: GainNode;
   /** Any other nodes to disconnect at the end. */
@@ -54,8 +58,22 @@ export class NoteVoices {
     voice.sources[0]!.onended = () => this.end(voice);
     voice.amp.gain.setValueAtTime(0, voice.start);
     this.shape(voice, voice.start);
-    for (const source of voice.sources) source.start(voice.start);
+    voice.sources.forEach((source, i) => (voice.startSource ? voice.startSource(source, i) : source.start(voice.start)));
     this.stopAfterRelease(voice);
+  }
+
+  /** End every note by `when`, quickly, to make way for one that plays alone. */
+  cutOff(when: number): void {
+    for (const voice of this.voices) {
+      voice.envelope = { ...voice.envelope, release: CUT_OFF_SECONDS };
+      if (voice.noteOff > when) {
+        this.moveNoteOff(voice, Math.max(when, voice.start));
+      } else {
+        // Let go already, but its release may still be heard.
+        voice.amp.gain.setTargetAtTime(0, when, CUT_OFF_SECONDS / 3);
+        stopSources(voice, when + CUT_OFF_SECONDS * 2);
+      }
+    }
   }
 
   /** Let go of the held notes at `pitch`. Harmless if there are none. */

@@ -6,9 +6,10 @@ import {
   MAX_BPM,
   MAX_VELOCITY,
   MIN_BPM,
-  WAVEFORMS,
+  SYNTH_SHAPE,
   isValidSetting,
   paramsOf,
+  readShape,
   type EffectConfig,
   type InstrumentConfig,
   type MelodyClip,
@@ -56,7 +57,7 @@ import { trackSourceOf, type LibraryPattern, type ProjectState } from '../projec
  * derived from it on load. Selections aren't saved.
  */
 export const PROJECT_FORMAT = 'looproom-project';
-export const PROJECT_VERSION = 4;
+export const PROJECT_VERSION = 5;
 
 export interface ProjectDocument {
   format: typeof PROJECT_FORMAT;
@@ -167,6 +168,8 @@ function readDocument(data: unknown): ProjectState {
   // Version 3 added what older projects simply don't have: clip offsets, mutes, and notes between the sixteenths.
   if (doc.version === 2) doc = { ...doc, version: 3 };
   if (doc.version === 3) doc = upgradeFromVersion3(doc);
+  // Version 5 added instrument settings that older projects simply don't use.
+  if (doc.version === 4) doc = { ...doc, version: 5 };
   if (doc.version !== PROJECT_VERSION) fail(`unsupported version ${String(doc.version)}`);
 
   const bpm = whole(doc.bpm, 'bpm', MIN_BPM, MAX_BPM);
@@ -401,7 +404,7 @@ function readInstrument(value: unknown, path: string): InstrumentConfig {
   const settings = object(saved.settings, `${path}.settings`);
   switch (saved.type) {
     case 'synth':
-      return { ...base, type: 'synth', presetId: text(saved.presetId, `${path}.presetId`), settings: readSynth(settings, path) };
+      return { ...base, type: 'synth', presetId: text(saved.presetId, `${path}.presetId`), settings: readShape(SYNTH_SHAPE, settings, path, fail) as SynthSettings };
     case 'sampler':
       return { ...base, type: 'sampler', settings: readSampler(settings, path) };
     default:
@@ -412,29 +415,6 @@ function readInstrument(value: unknown, path: string): InstrumentConfig {
 function within(value: unknown, path: string, limit: keyof typeof INSTRUMENT_LIMITS): number {
   const [min, max] = INSTRUMENT_LIMITS[limit];
   return number(value, path, min, max);
-}
-
-function readSynth(settings: Fields, path: string): SynthSettings {
-  const envelope = object(settings.envelope, `${path}.envelope`);
-  return {
-    oscillators: parts(settings.oscillators, `${path}.oscillators`).map((item, i) => {
-      const at = `${path}.oscillators[${i}]`;
-      const oscillator = object(item, at);
-      return {
-        waveform: WAVEFORMS.find((w) => w === oscillator.waveform) ?? fail(`${at} has an unknown waveform`),
-        transpose: within(oscillator.transpose, `${at}.transpose`, 'transpose'),
-        level: within(oscillator.level, `${at}.level`, 'level'),
-      };
-    }),
-    envelope: {
-      attack: within(envelope.attack, `${path}.attack`, 'time'),
-      decay: within(envelope.decay, `${path}.decay`, 'time'),
-      sustain: within(envelope.sustain, `${path}.sustain`, 'level'),
-      release: within(envelope.release, `${path}.release`, 'time'),
-    },
-    brightness: within(settings.brightness, `${path}.brightness`, 'brightness'),
-    resonance: within(settings.resonance, `${path}.resonance`, 'resonance'),
-  };
 }
 
 function readSampler(settings: Fields, path: string): SamplerSettings {

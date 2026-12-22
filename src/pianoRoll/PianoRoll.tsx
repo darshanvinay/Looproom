@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type DragEvent, type PointerEvent, type ReactNode } from 'react';
-import { DEFAULT_ROOT_PITCH, isBlackKey, noteName, type Note } from '../engine';
+import { DEFAULT_ROOT_PITCH, isBlackKey, noteName, presetById, type Note } from '../engine';
 import {
   CELL_WIDTH,
   GRID_HEIGHT,
@@ -223,7 +223,8 @@ export function PianoRoll({
     if (sound.kind === 'preset') {
       setLoadingSound(null);
       dispatch({ type: 'setInstrument', instrument: next });
-      void engine.auditionInstrument(next);
+      const demo = presetById(sound.id)?.demo;
+      void engine.auditionInstrument(next, demo?.pitches, demo?.seconds);
       return;
     }
     let seconds: number | null = null;

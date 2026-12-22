@@ -12,6 +12,7 @@ export { SampleLoadError, assetIdOf, assetUrl, type AssetReader } from './sample
 export {
   DEFAULT_ROOT_PITCH,
   INSTRUMENT_LIMITS,
+  SYNTH_SHAPE,
   WAVEFORMS,
   createSamplerSettings,
   fitInstrument,
@@ -21,7 +22,7 @@ export {
   type SamplerSettings,
   type SynthSettings,
 } from './instrumentConfig';
-export { DEFAULT_PRESET, SYNTH_PRESETS, type SynthPreset } from './presets';
+export { DEFAULT_PRESET, PRESET_GROUPS, SYNTH_PRESETS, presetById, type SynthPreset } from './presets';
 export { DEFAULT_BPM, MIN_BPM, MAX_BPM } from './timing';
 export {
   MASTER_ID,
@@ -68,3 +69,4 @@ export {
   type SongTrack,
   type TrackSource,
 } from './song';
+export { readShape } from './shape';

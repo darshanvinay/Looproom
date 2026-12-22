@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { TRACK_HEIGHT } from '../arrangement/geometry';
 import { useState } from 'react';
-import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AssetLibrary } from '../assets/assetLibrary';
 import { createMemoryAssetStore, wavFile } from '../assets/testing/memoryAssetStore';
 import { createClipboard } from '../clipboard/clipboard';
-import type { Levels, LoopRange, MixerConfig, Pattern, PlaybackMode, Song } from '../engine';
+import type { InstrumentConfig, Levels, LoopRange, MixerConfig, Pattern, PlaybackMode, Song } from '../engine';
 import type { MixerChannel } from '../mixer/mixerState';
 import { CELL_WIDTH, topOfPitch } from '../pianoRoll/geometry';
 import { serializeProject } from './persistence/projectDocument';
@@ -56,7 +56,7 @@ function createFakeEngine() {
     previewInstrument: vi.fn(async () => {}),
     setMelody: vi.fn(),
     setMelodyInstrument: vi.fn(),
-    auditionInstrument: vi.fn(async () => {}),
+    auditionInstrument: vi.fn(async (_instrument: InstrumentConfig, _pitches?: readonly number[], _seconds?: number) => {}),
     noteOn: vi.fn(async () => {}),
     noteOff: vi.fn(),
     previewNote: vi.fn(async () => {}),
@@ -1334,6 +1334,7 @@ describe('dropping sounds on the playlist', () => {
   });
 
   it('starts a new melody with an instrument dropped on an empty spot', async () => {
+    click('Pads');
     await drop(/^Hear Warm Pad,/, lane('melody'), BAR + 5);
     expect(melodyTracks()[0]!.clips).toMatchObject([{ start: 16, length: 32, instrument: { name: 'Warm Pad' } }]);
     screen.getByRole('region', { name: /^Piano roll: Melody 2/ });
@@ -1368,8 +1369,20 @@ describe('Imported sounds', () => {
     screen.getByText(/fake\.wav: This is not a WAV or MP3 file/);
     cleanup();
     await open();
-    click('808s');
-    button('Deep 808');
+    const imported = within(screen.getByRole('region', { name: 'Imported' }));
+    fireEvent.click(imported.getByRole('button', { name: '808s' }));
+    imported.getByRole('button', { name: 'Deep 808' });
+  });
+
+  it('finds built-in instruments by name or by kind', () => {
+    const shown = () => within(screen.getByRole('region', { name: 'Instruments' })).queryAllByTitle(/^Hear /).map((b) => b.textContent);
+    expect(shown()).toEqual([]); // the groups start closed
+    search('choir');
+    expect(shown()).toEqual(['Choir Aah', 'Choir Ooh', 'Frozen Choir']);
+    search('808s');
+    expect(shown()).toHaveLength(5);
+    fireEvent.click(screen.getByTitle(/^Hear Deep 808,/));
+    expect(engine.auditionInstrument).toHaveBeenLastCalledWith(expect.objectContaining({ presetId: 'deep-808' }), [60], 0.9);
   });
 
   it('previews a sound, and says so when it cannot be played', async () => {

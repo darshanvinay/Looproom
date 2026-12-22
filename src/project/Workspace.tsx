@@ -506,7 +506,7 @@ export function Workspace({ engine, store, assetLibrary, clipboard, opened, onOp
           }}
           onAddClip={addClip}
           onPreviewInstrument={(id) => void engine.previewInstrument(id)}
-          onPreviewPreset={(preset) => void engine.auditionInstrument(createInstrument('audition', preset))}
+          onPreviewPreset={(preset) => void engine.auditionInstrument(createInstrument('audition', preset), preset.demo.pitches, preset.demo.seconds)}
           silentPatternIds={silentPatternIds}
           usersOf={({ id }) =>
             patterns.filter((p) => samplesUsed(p).includes(assetUrl(id))).map((p) => p.name)

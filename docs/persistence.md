@@ -80,6 +80,9 @@ projects get a channel per track. It also holds effects and sends. A
 project with an effect this version doesn't know is refused, because opening it
 without that effect would lose it at the next autosave.
 
+Version 5 (more instruments) added synth settings that are left out when not
+used, so version 4 projects need no changes on load.
+
 Each pattern is stored once. On load, the open patterns are shared by reference
 with the editors, which `projectReducer` relies on.
 
