@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { MASTER_ID } from '../engine';
 import type { ProjectDispatch } from '../history/useProjectHistory';
 import type { ProjectState } from '../project/projectState';
@@ -13,6 +13,8 @@ interface ChannelPanelProps {
   /** Undefined for the Master. */
   channel: MixerChannel | undefined;
   nameField: RefObject<HTMLInputElement | null>;
+  /** Its effects, shown under its name. */
+  children: ReactNode;
 }
 
 const keyOf = ({ source }: RoutedSource) => `${source.kind}:${source.id}`;
@@ -22,8 +24,8 @@ const GROUPS = [
   ['Melodies', 'melody'],
 ] as const;
 
-/** The selected channel: its name and colour, and what plays through it. */
-export function ChannelPanel({ project, dispatch, channel, nameField }: ChannelPanelProps) {
+/** The selected channel: its name, colour and effects, and what plays through it. */
+export function ChannelPanel({ project, dispatch, channel, nameField, children }: ChannelPanelProps) {
   const id = channel?.id ?? MASTER_ID;
   const sources = routedSources(project);
   const here = sources.filter((s) => s.channelId === id);
@@ -56,6 +58,8 @@ export function ChannelPanel({ project, dispatch, channel, nameField }: ChannelP
           <p className="text-xs text-quiet">Every channel ends up here.</p>
         </>
       )}
+
+      {children}
 
       <section aria-label="Playing here">
         <h3 className="mb-1 text-xs text-quiet">{channel ? 'Playing here' : 'Playing here without a channel'}</h3>

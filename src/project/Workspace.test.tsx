@@ -249,6 +249,67 @@ describe('Workspace', () => {
         expect(engine.song!.tracks[1]!.channelId).toBe(channels().at(-1)!.id);
       });
 
+      describe('effects', () => {
+        const effects = (channel = 0) => channels()[channel]!.effects;
+        beforeEach(() => {
+          pick('Add effect', 'eq');
+          pick('Add effect', 'distortion');
+        });
+        const slide = (name: string, value: string) => fireEvent.change(screen.getByRole('slider', { name }), { target: { value } });
+
+        it('adds them to the selected channel and changes their settings', () => {
+          expect(effects().map((e) => e.type)).toEqual(['eq', 'distortion']);
+          slide('Drive', '1');
+          expect(effects()[1]!.settings).toMatchObject({ drive: 36 });
+          expect(screen.queryByRole('slider', { name: 'Tone' })).toBeNull(); // under More
+          click(/More/);
+          fireEvent.change(screen.getByRole('combobox', { name: 'Shape' }), { target: { value: 'tape' } });
+          slide('Tone', '0');
+          expect(effects()[1]!.settings).toMatchObject({ shape: 'tape', tone: 500 });
+          click('Master');
+          pick('Add effect', 'eq');
+          expect(engine.mixer!.master.effects).toHaveLength(1);
+          expect(effects()).toHaveLength(2);
+        });
+
+        it('turns off, moves and deletes one, with undo', () => {
+          click('Distortion on');
+          expect(effects().map((e) => e.enabled)).toEqual([true, false]);
+          click('Move up');
+          expect(effects().map((e) => e.type)).toEqual(['distortion', 'eq']);
+          click('Delete Distortion');
+          expect(effects().map((e) => e.type)).toEqual(['eq']);
+          undo();
+          undo();
+          undo();
+          expect(effects().map((e) => [e.type, e.enabled])).toEqual([['eq', true], ['distortion', true]]);
+        });
+
+        it('moves one by dragging it, when it is let go', () => {
+          const name = button('EQ');
+          fireEvent.pointerDown(name, { button: 0, clientY: 100 });
+          fireEvent.pointerMove(name, { clientY: 140 });
+          expect(effects().map((e) => e.type)).toEqual(['eq', 'distortion']);
+          fireEvent.pointerUp(name, { clientY: 140 });
+          expect(effects().map((e) => e.type)).toEqual(['distortion', 'eq']);
+        });
+
+        it('shapes the EQ with the points on its curve, as one step', () => {
+          click('EQ');
+          const curve = screen.getByRole('group', { name: 'EQ curve' });
+          vi.spyOn(curve, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 300, height: 150 } as DOMRect);
+          const point = screen.getByRole('button', { name: /^Mid 2:/ });
+          fireEvent.pointerDown(point, { button: 0, clientX: 150, clientY: 75 });
+          fireEvent.pointerMove(point, { clientX: 200, clientY: 50 });
+          fireEvent.pointerMove(point, { clientX: 300, clientY: 0 });
+          fireEvent.pointerUp(point);
+          expect(effects()[0]!.settings).toMatchObject({ mid2Frequency: 20000, mid2Gain: 18, mid1Gain: 0 });
+          expect(screen.getByRole('slider', { name: 'Mid 2 gain' })).toBeDefined();
+          undo();
+          expect(effects()[0]!.settings).toMatchObject({ mid2Frequency: 1000, mid2Gain: 0 });
+        });
+      });
+
       it('gives a drum sound a channel of its own from the channel rack, in one step', () => {
         click('Channel rack');
         pick('Mixer channel of Kick', 'new');

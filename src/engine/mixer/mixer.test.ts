@@ -4,8 +4,8 @@ import { Mixer } from './mixer';
 import { MASTER_ID, audibleChannels, type ChannelConfig } from './mixerConfig';
 import { Patch } from './patch';
 
-const channel = (id: string, change: Partial<ChannelConfig> = {}): ChannelConfig => ({ id, volume: 1, pan: 0, muted: false, soloed: false, ...change });
-const master = { volume: 1 };
+const channel = (id: string, change: Partial<ChannelConfig> = {}): ChannelConfig => ({ id, volume: 1, pan: 0, muted: false, soloed: false, effects: [], ...change });
+const master = { volume: 1, effects: [] };
 
 describe('Mixer', () => {
   let context: FakeAudioContext;

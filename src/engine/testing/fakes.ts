@@ -118,6 +118,19 @@ export class FakeBiquad extends FakeNode {
   type = 'lowpass';
   readonly frequency = new FakeParam();
   readonly Q = new FakeParam();
+  readonly gain = new FakeParam();
+}
+
+export class FakeShaper extends FakeNode {
+  oversample = 'none';
+  private shape: Float32Array | null = null;
+  get curve(): Float32Array | null {
+    return this.shape;
+  }
+  set curve(curve: Float32Array | null) {
+    if (this.shape) throw new Error('InvalidStateError: a curve can be set only once');
+    this.shape = curve;
+  }
 }
 
 export class FakeAudioContext {
@@ -131,6 +144,7 @@ export class FakeAudioContext {
   readonly oscillators: FakeOscillator[] = [];
   readonly filters: FakeBiquad[] = [];
   readonly panners: FakePanner[] = [];
+  readonly shapers: FakeShaper[] = [];
   readonly splitters: FakeNode[] = [];
   readonly analysers: FakeAnalyser[] = [];
 
@@ -148,6 +162,16 @@ export class FakeAudioContext {
     const filter = new FakeBiquad();
     this.filters.push(filter);
     return filter;
+  }
+  /** Every node made so far, except voices and the destination. */
+  get nodes(): FakeNode[] {
+    return [...this.gains, ...this.filters, ...this.panners, ...this.shapers, ...this.splitters];
+  }
+
+  createWaveShaper(): FakeShaper {
+    const shaper = new FakeShaper();
+    this.shapers.push(shaper);
+    return shaper;
   }
   createStereoPanner(): FakePanner {
     const panner = new FakePanner();

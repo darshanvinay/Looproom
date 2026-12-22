@@ -10,7 +10,7 @@ import { MASTER_ID, type ChannelConfig, type MixerConfig } from './mixerConfig';
 
 const RATE = 48000;
 const SECONDS = 0.5;
-const channel = (id: string, change: Partial<ChannelConfig> = {}): ChannelConfig => ({ id, volume: 1, pan: 0, muted: false, soloed: false, ...change });
+const channel = (id: string, change: Partial<ChannelConfig> = {}): ChannelConfig => ({ id, volume: 1, pan: 0, muted: false, soloed: false, effects: [], ...change });
 
 interface Source {
   to: string;
@@ -40,7 +40,7 @@ async function render(config: MixerConfig, sources: Source[], then?: (mixer: Mix
   };
   return { left: peak(0), right: peak(1), mixer };
 }
-const master = { volume: 1 };
+const master = { volume: 1, effects: [] };
 
 describe('Mixer, rendered', () => {
   it.each([1, 2] as const)('leaves the level alone at 0 dB and centre, with %i side(s)', async (sides) => {
@@ -50,7 +50,7 @@ describe('Mixer, rendered', () => {
   });
 
   it('applies channel and Master volume, and adds channels up', async () => {
-    const config = { master: { volume: 0.5 }, channels: [channel('a', { volume: 0.4 }), channel('b', { volume: 2 })] };
+    const config = { master: { volume: 0.5, effects: [] }, channels: [channel('a', { volume: 0.4 }), channel('b', { volume: 2 })] };
     expect((await render(config, [{ to: 'a' }])).left).toBeCloseTo(0.1, 4);
     expect((await render(config, [{ to: 'a' }, { to: 'b' }])).left).toBeCloseTo(0.6, 4);
   });
@@ -75,7 +75,7 @@ describe('Mixer, rendered', () => {
   });
 
   it('measures each side of a channel and of the Master', async () => {
-    const config = { master: { volume: 0.5 }, channels: [channel('a', { pan: -1 })] };
+    const config = { master: { volume: 0.5, effects: [] }, channels: [channel('a', { pan: -1 })] };
     const { mixer, left } = await render(config, [{ to: 'a' }], (m) => void m.watchLevels());
     const levels = mixer.levelsOf('a')!;
     expect(levels.left).toBeCloseTo(left * 2, 3);

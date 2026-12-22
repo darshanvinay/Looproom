@@ -68,6 +68,11 @@ const MIXER: Record<MixerAction['type'], string> = {
   setChannel: 'mixer channel',
   addChannel: 'add channel',
   removeChannel: 'delete channel',
+  addEffect: 'add effect',
+  removeEffect: 'delete effect',
+  moveEffect: 'move effect',
+  setEffectEnabled: 'effect on or off',
+  setEffect: 'effect settings',
 };
 
 /** What a channel edit changes: one thing at a time, in practice. */
@@ -109,6 +114,7 @@ export function mergeKeyOf(action: ProjectAction): string | null {
   } else if (action.type === 'mixer') {
     const { action: edit } = action;
     if (edit.type === 'setMasterVolume') return 'master volume';
+    if (edit.type === 'setEffect') return `effect ${edit.id} ${Object.keys(edit.settings).join()}`;
     const changed = edit.type === 'setChannel' ? changedIn(edit.change) : undefined;
     if (edit.type === 'setChannel' && (changed === 'volume' || changed === 'pan')) return `${changed} ${edit.id}`;
   }

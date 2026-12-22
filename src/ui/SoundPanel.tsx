@@ -62,13 +62,16 @@ interface DialProps {
   /** The value in its own unit. */
   text?: string;
   onChange: (value: number) => void;
+  /** Double-click. */
+  onReset?: () => void;
+  fromCentre?: boolean;
 }
 
 /** A knob with its label under it. */
-export function Dial({ label, name = label, value, text, onChange }: DialProps) {
+export function Dial({ label, name = label, value, text, onChange, onReset, fromCentre }: DialProps) {
   return (
     <div className="flex w-fit flex-col items-center gap-1 text-xs text-quiet">
-      <Knob label={name} value={value} text={text} onChange={onChange} size={38} />
+      <Knob label={name} value={value} text={text} onChange={onChange} onReset={onReset} fromCentre={fromCentre} size={38} />
       <span aria-hidden>{label}</span>
     </div>
   );

@@ -7,7 +7,7 @@ import { midiToFrequency } from './pitch';
 import { SYNTH_PRESETS } from './presets';
 import type { AudioSongClip, MelodySongClip, Song } from './song';
 import type { ChannelConfig } from './mixer/mixerConfig';
-import { FakeAudioContext, ManualTicker, type FakeGain, type FakeNode } from './testing/fakes';
+import { FakeAudioContext, ManualTicker, FakeGain, type FakeNode } from './testing/fakes';
 
 /** The whole engine in song mode, with fake Web Audio and a hand-driven ticker. */
 
@@ -17,7 +17,7 @@ const beat = { length: 16, tracks: { kick: stepsFromString('x---------------') }
 const tune: MelodyClip = { length: 16, notes: [{ id: 'a', pitch: 60, start: 0, duration: 4, velocity: 100 }] };
 const instrument = { ...createInstrument('a'), volume: 1 };
 const mix = { muted: false };
-const channel = (id: string, change: Partial<ChannelConfig> = {}): ChannelConfig => ({ id, volume: 1, pan: 0, muted: false, soloed: false, ...change });
+const channel = (id: string, change: Partial<ChannelConfig> = {}): ChannelConfig => ({ id, volume: 1, pan: 0, muted: false, soloed: false, effects: [], ...change });
 
 function makeSong(drumStarts: number[], melodyStarts: number[], drumMix = mix, melodyMix = mix): Song {
   return {
@@ -174,13 +174,13 @@ describe('AudioEngine song mode', () => {
   const loudness = (voice: FakeNode) => {
     const path = pathOf(voice);
     expect(path.at(-1)).toBe(context.destination);
-    const afterEnvelope = path.slice(path.findIndex((n) => 'gain' in n) + 1);
+    const afterEnvelope = path.slice(path.findIndex((n) => n instanceof FakeGain) + 1);
     return afterEnvelope.reduce((volume, n) => volume * ((n as FakeGain).gain?.value ?? 1), 1);
   };
 
   it("applies a track's mute in song mode only, and the mixer in both", async () => {
     const drums = (song: Song) => ({ tracks: song.tracks.map((t) => ({ ...t, channelId: t.id })) }) as Song;
-    engine.setMixer({ master: { volume: 0.5 }, channels: [channel('drums', { volume: 0.5 }), channel('melody')] });
+    engine.setMixer({ master: { volume: 0.5, effects: [] }, channels: [channel('drums', { volume: 0.5 }), channel('melody')] });
     engine.setSong(drums(makeSong([0], [0])));
     await engine.previewInstrument('kick');
     const [kick] = context.sources;
@@ -190,13 +190,13 @@ describe('AudioEngine song mode', () => {
     engine.setPlaybackMode('pattern');
     await engine.previewInstrument('kick');
     expect(loudness(context.sources[1]!)).toBe(0.25);
-    engine.setMixer({ master: { volume: 1 }, channels: [channel('drums'), channel('melody', { soloed: true })] });
+    engine.setMixer({ master: { volume: 1, effects: [] }, channels: [channel('drums'), channel('melody', { soloed: true })] });
     expect(loudness(context.sources[1]!)).toBe(0);
   });
 
   describe('routing', () => {
     const channels = [channel('d', { volume: 0.1 }), channel('m', { volume: 0.2 }), channel('own', { volume: 0.3 })];
-    const mixer = { master: { volume: 1 }, channels };
+    const mixer = { master: { volume: 1, effects: [] }, channels };
     const song = (routes = {}, melodyChannel?: string, trackChannel = 'm'): Song => ({
       tracks: [
         { ...mix, id: 'drums', source: 'drums', channelId: 'd', routes, clips: [{ start: 0, length: 16, content: beat }] },
@@ -246,7 +246,7 @@ describe('AudioEngine song mode', () => {
     });
 
     it('keeps the metronome and sounds being tried out of the mixer', async () => {
-      engine.setMixer({ master: { volume: 0 }, channels });
+      engine.setMixer({ master: { volume: 0, effects: [] }, channels });
       await engine.previewSample('/try.wav');
       expect(pathOf(context.sources.at(-1)!)).toEqual([context.gains.at(-1), context.destination]);
       expect(levels().kick).toBe(0);
@@ -279,14 +279,14 @@ describe('AudioEngine song mode', () => {
     });
 
     it('mixes each on its own, on top of its instrument volume', async () => {
-      engine.setMixer({ master: { volume: 1 }, channels: [channel('a', { volume: 0.4 }), channel('b')] });
+      engine.setMixer({ master: { volume: 1, effects: [] }, channels: [channel('a', { volume: 0.4 }), channel('b')] });
       engine.setSong(twoMelodies(0.5));
       await engine.start();
       advanceTo(at(1));
       const [a, b] = context.oscillators;
       expect(loudness(a!)).toBeCloseTo(0.4);
       expect(loudness(b!)).toBeCloseTo(0.5);
-      engine.setMixer({ master: { volume: 1 }, channels: [channel('a'), channel('b', { muted: true })] });
+      engine.setMixer({ master: { volume: 1, effects: [] }, channels: [channel('a'), channel('b', { muted: true })] });
       expect([loudness(a!), loudness(b!)]).toEqual([1, 0]);
     });
 
