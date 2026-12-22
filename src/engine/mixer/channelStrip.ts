@@ -9,6 +9,8 @@ export interface StripSettings {
   /** False when muted, or when another channel is soloed. */
   audible: boolean;
   effects: readonly EffectConfig[];
+  /** For effects that keep time. */
+  bpm: number;
 }
 
 /**
@@ -21,7 +23,7 @@ export interface StripSettings {
  */
 export class ChannelStrip {
   readonly input: GainNode;
-  private readonly chain: EffectChain;
+  readonly chain: EffectChain;
   private readonly fader: GainNode;
   private readonly panner: StereoPannerNode;
   private readonly gate: GainNode;
@@ -46,7 +48,7 @@ export class ChannelStrip {
     this.panner.pan.value = settings.pan;
     this.gate.gain.value = settings.audible ? 1 : 0;
 
-    this.chain = new EffectChain(context, this.input, settings.effects);
+    this.chain = new EffectChain(context, this.input, settings.effects, settings.bpm);
     this.chain.output.connect(this.fader);
     this.fader.connect(this.panner);
     this.panner.connect(this.gate);
@@ -54,12 +56,12 @@ export class ChannelStrip {
   }
 
   update(next: StripSettings): void {
-    const { volume, pan, audible, effects } = this.settings;
+    const { volume, pan, audible, effects, bpm } = this.settings;
     this.settings = next;
     if (next.volume !== volume) glide(this.fader.gain, next.volume, this.context);
     if (next.pan !== pan) glide(this.panner.pan, next.pan, this.context);
     if (next.audible !== audible) glide(this.gate.gain, next.audible ? 1 : 0, this.context);
-    if (next.effects !== effects) this.chain.update(next.effects);
+    if (next.effects !== effects || next.bpm !== bpm) this.chain.update(next.effects, next.bpm);
   }
 
   setMetered(metered: boolean): void {

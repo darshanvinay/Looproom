@@ -1,4 +1,4 @@
-import { MAX_BPM, MIN_BPM, createEmptyPattern, type InstrumentId, type Pattern } from '../engine';
+import { DEFAULT_BPM, MAX_BPM, MIN_BPM, createEmptyPattern, type InstrumentId, type Pattern } from '../engine';
 
 /**
  * Everything the sequencer UI edits, as plain data. Components render it and
@@ -18,7 +18,6 @@ export type SequencerAction =
   | { type: 'setBpm'; bpm: number }
   | { type: 'setVolume'; instrument: InstrumentId; volume: number };
 
-export const DEFAULT_BPM = 120;
 export const DEFAULT_VOLUME = 0.8;
 
 export function createInitialState(instrumentIds: InstrumentId[], stepCount: number): SequencerState {

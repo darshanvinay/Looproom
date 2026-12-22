@@ -22,7 +22,7 @@ export {
   type SynthSettings,
 } from './instrumentConfig';
 export { DEFAULT_PRESET, SYNTH_PRESETS, type SynthPreset } from './presets';
-export { MIN_BPM, MAX_BPM } from './timing';
+export { DEFAULT_BPM, MIN_BPM, MAX_BPM } from './timing';
 export {
   MASTER_ID,
   MAX_CHANNEL_VOLUME,
@@ -42,6 +42,7 @@ export {
   type EffectType,
   type NumberParam,
 } from './mixer/effects/effectConfig';
+export { reductionFor, type CompressorCurve } from './mixer/effects/compressorCore';
 export { eqFilters, responseOf } from './mixer/effects/filters';
 export type { Levels } from './mixer/meter';
 export {

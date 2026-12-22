@@ -15,6 +15,7 @@ import { filesFromDrop } from '../assets/importFiles';
 import { useAssets } from '../assets/useAssets';
 import { assetUrl, type AudioEngine, type PlaybackMode, type TrackSource } from '../engine';
 import { ChannelSelect } from '../mixer/ChannelSelect';
+import type { ReductionEngine } from '../mixer/CompressorGraph';
 import type { MeterEngine } from '../mixer/LevelMeter';
 import { Mixer } from '../mixer/Mixer';
 import { PianoRoll, PianoRollTools, quantizeAction } from '../pianoRoll/PianoRoll';
@@ -81,7 +82,8 @@ const EDITOR_FOR: Record<TrackSource, 'channelRack' | 'pianoRoll'> = { drums: 'c
 export type WorkspaceEngine = ProjectEngine &
   ArrangementEngine &
   MeterEngine &
-  Pick<AudioEngine, 'setPlaybackMode' | 'setMetronomeEnabled' | 'previewSample' | 'stopPreview' | 'unloadSample' | 'samplePeaks'>;
+  ReductionEngine &
+  Pick<AudioEngine, 'silenceEffects' | 'setPlaybackMode' | 'setMetronomeEnabled' | 'previewSample' | 'stopPreview' | 'unloadSample' | 'samplePeaks'>;
 
 /**
  * Clicking a button with the mouse doesn't focus it, so Space keeps meaning
@@ -168,6 +170,11 @@ export function Workspace({ engine, store, assetLibrary, clipboard, opened, onOp
   useEffect(() => engine.setPlaybackMode(mode), [engine, mode]);
   useEffect(() => engine.setMetronomeEnabled(metronome), [engine, metronome]);
 
+  /** Echoes and reverb ring out after Stop. Pressing it again cuts them off. */
+  const stopOrSilence = () => {
+    if (!engine.isPlaying) engine.silenceEffects();
+    stop();
+  };
   const changeMode = (next: PlaybackMode) => {
     if (next === mode) return;
     stop();
@@ -462,7 +469,7 @@ export function Workspace({ engine, store, assetLibrary, clipboard, opened, onOp
         playing={playing}
         canPlay={canPlay}
         onPlay={() => playFrom(cursor)}
-        onStop={stop}
+        onStop={stopOrSilence}
         bpm={project.sequencer.bpm}
         onBpmChange={(bpm) => dispatchSequencer({ type: 'setBpm', bpm })}
         restPosition={mode === 'song' ? cursor : 0}

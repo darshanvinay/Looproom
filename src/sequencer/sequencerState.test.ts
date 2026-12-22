@@ -1,7 +1,7 @@
+import { DEFAULT_BPM } from '../engine';
 import { describe, expect, it } from 'vitest';
 import { MAX_BPM, MIN_BPM } from '../engine';
 import {
-  DEFAULT_BPM,
   DEFAULT_VOLUME,
   createInitialState,
   sequencerReducer,

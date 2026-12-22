@@ -2,6 +2,7 @@ import { OfflineAudioContext as RenderContext } from 'node-web-audio-api';
 import { describe, expect, it } from 'vitest';
 import { createEffectConfig, withSettings, type EffectConfig, type EffectType } from './effectConfig';
 import { EffectChain } from './effectChain';
+import { renderRoom } from './room';
 import { eqFilters, responseOf } from './filters';
 
 /** Real audio through real effects: what comes out has to be different in the right way. */
@@ -15,18 +16,25 @@ const effect = (type: EffectType, settings: Record<string, number | string> = {}
 const sine = (frequency: number, level: number) =>
   Float32Array.from({ length: LENGTH }, (_, i) => level * Math.sin((2 * Math.PI * frequency * i) / RATE));
 
-async function through(effects: readonly EffectConfig[], sound: Float32Array<ArrayBuffer>): Promise<Float32Array> {
-  const context = new RenderContext(1, LENGTH, RATE) as unknown as OfflineAudioContext;
+/** The left side. */
+const through = async (effects: readonly EffectConfig[], sound: Float32Array<ArrayBuffer>) => (await bothSides(effects, sound))[0];
+
+async function bothSides(effects: readonly EffectConfig[], sound: Float32Array<ArrayBuffer>, bpm = 120): Promise<[Float32Array, Float32Array]> {
+  const context = new RenderContext(2, LENGTH, RATE) as unknown as OfflineAudioContext;
   const buffer = context.createBuffer(1, LENGTH, RATE);
   buffer.copyToChannel(sound, 0);
   const source = context.createBufferSource();
   source.buffer = buffer;
-  const chain = new EffectChain(context, source, effects);
+  const chain = new EffectChain(context, source, effects, bpm);
   chain.output.connect(context.destination);
   source.start();
-  const out = new Float32Array(LENGTH);
-  (await context.startRendering()).copyFromChannel(out, 0);
-  return out;
+  const out = await context.startRendering();
+  const side = (index: number) => {
+    const samples = new Float32Array(LENGTH);
+    out.copyFromChannel(samples, index);
+    return samples;
+  };
+  return [side(0), side(1)];
 }
 
 /** Level of one frequency in the second half, when filters have settled. */
@@ -114,6 +122,82 @@ describe('distortion', () => {
     );
     expect(levelAt(dark!, 3000)).toBeLessThan(levelAt(plain!, 3000) * 0.1);
     expect(db(peak(quiet!) / peak(plain!))).toBeCloseTo(-12, 1);
+  });
+});
+
+/** A click, half as loud as can be. */
+const click = () => {
+  const sound = new Float32Array(LENGTH);
+  sound[0] = 0.5;
+  return sound;
+};
+/** Loudest sample within 5 ms of a time in seconds. */
+const near = (samples: Float32Array, seconds: number) =>
+  samples.slice(Math.max(0, Math.round((seconds - 0.005) * RATE)), Math.round((seconds + 0.005) * RATE)).reduce((max, s) => Math.max(max, Math.abs(s)), 0);
+
+describe('delay', () => {
+  const open = { mix: 0.5, lowCut: 20, highCut: 20000 };
+
+  it('repeats the sound in time with the tempo, quieter each time', async () => {
+    // A sixteenth at 150 BPM is 0.1 s.
+    const [out] = await bothSides([effect('delay', { ...open, time: '1/16', feedback: 0.5 })], click(), 150);
+    expect([0, 0.1, 0.2, 0.3].map((t) => near(out, t))).toEqual([0.5, 0.5, 0.25, 0.125].map((v) => expect.closeTo(v, 3)));
+    expect(near(out, 0.05)).toBeLessThan(1e-4);
+    const at = out.findIndex((s, i) => i > 10 && Math.abs(s) > 0.1);
+    expect(at / RATE).toBeCloseTo(0.1, 4);
+  });
+
+  it('makes each echo duller than the last with a high cut', async () => {
+    const [out] = await bothSides([effect('delay', { ...open, time: 'free', freeTime: 0.1, feedback: 0.9, highCut: 1000 })], click());
+    expect(near(out, 0.1)).toBeLessThan(0.1);
+    expect(near(out, 0.2)).toBeLessThan(near(out, 0.1) * 0.75); // more than the feedback takes
+  });
+
+  it('bounces from left to right with ping-pong', async () => {
+    const [left, right] = await bothSides([effect('delay', { ...open, time: 'free', freeTime: 0.1, feedback: 0.5, pingPong: 'on' })], click());
+    expect([0.1, 0.2, 0.3].map((t) => near(left, t) > 0.01)).toEqual([true, false, true]);
+    expect([0.1, 0.2, 0.3].map((t) => near(right, t) > 0.01)).toEqual([false, true, false]);
+  });
+
+  it('keeps the sound itself as it was up to half, and drops it at full mix', async () => {
+    const heard = async (mix: number) => near(await through([effect('delay', { ...open, mix })], click()), 0);
+    expect(await heard(0.3)).toBeCloseTo(0.5, 4);
+    expect(await heard(1)).toBeCloseTo(0, 4);
+  });
+});
+
+describe('reverb', () => {
+  const wet = { mix: 1, lowCut: 20 };
+  const loudness = (samples: Float32Array, from: number, to: number) => {
+    const part = samples.slice(from * RATE, to * RATE);
+    return Math.sqrt(part.reduce((sum, s) => sum + s * s, 0) / part.length);
+  };
+
+  it('rings on after the sound, for as long as its decay says', async () => {
+    const [short] = await bothSides([effect('reverb', { ...wet, decay: 0.3, damping: 0 })], click());
+    // 60 dB in 0.3 s is 20 dB in 0.1 s.
+    expect(db(loudness(short, 0.1, 0.12) / loudness(short, 0.2, 0.22))).toBeCloseTo(20, -0.5);
+    expect(loudness(short, 0.35, 0.45)).toBeLessThan(1e-6);
+    const [long] = await bothSides([effect('reverb', { ...wet, decay: 3, damping: 0 })], click());
+    expect(loudness(long, 0.35, 0.45)).toBeGreaterThan(1e-4);
+  });
+
+  it('is wide, waits for its pre-delay, and leaves the level alone', async () => {
+    const [left, right] = await bothSides([effect('reverb', { ...wet, decay: 0.3, preDelay: 0.1 })], click());
+    expect(loudness(left, 0, 0.095)).toBeLessThan(1e-6);
+    expect(left.some((s, i) => Math.abs(s - right[i]!) > 1e-3)).toBe(true);
+    const energy = (samples: Float32Array) => Math.sqrt(samples.reduce((sum, s) => sum + s * s, 0));
+    expect(energy(left)).toBeCloseTo(0.5, 1);
+  });
+
+  it('dies away sooner at the top with damping', () => {
+    const top = (damping: number) => {
+      const [side] = renderRoom({ size: 0.5, decay: 0.4, preDelay: 0, damping }, RATE);
+      // Differences between neighbours are mostly high notes.
+      const part = side.slice(0.2 * RATE, 0.3 * RATE);
+      return loudness(part.map((s, i) => s - (part[i - 1] ?? s)), 0, 0.1) / loudness(part, 0, 0.1);
+    };
+    expect(top(1)).toBeLessThan(top(0) * 0.5);
   });
 });
 

@@ -1,4 +1,6 @@
+import { DEFAULT_BPM } from '../timing';
 import { ChannelStrip } from './channelStrip';
+import { loadWorklets } from './effects/worklets';
 import type { Levels } from './meter';
 import { EMPTY_MIXER, MASTER_ID, audibleChannels, type MixerConfig } from './mixerConfig';
 
@@ -12,17 +14,29 @@ import { EMPTY_MIXER, MASTER_ID, audibleChannels, type MixerConfig } from './mix
 export class Mixer {
   private readonly master: ChannelStrip;
   private readonly strips = new Map<string, ChannelStrip>();
+  private config = EMPTY_MIXER;
   private watchers = 0;
 
   constructor(
     private readonly context: BaseAudioContext,
     destination: AudioNode,
+    private bpm = DEFAULT_BPM,
   ) {
-    this.master = new ChannelStrip(context, destination, { ...EMPTY_MIXER.master, pan: 0, audible: true });
+    // Early, so a compressor is ready by the time it's needed.
+    void loadWorklets(context);
+    this.master = new ChannelStrip(context, destination, { ...EMPTY_MIXER.master, pan: 0, audible: true, bpm });
   }
 
-  update({ master, channels }: MixerConfig): void {
-    this.master.update({ ...master, pan: 0, audible: true });
+  setTempo(bpm: number): void {
+    this.bpm = bpm;
+    this.update(this.config);
+  }
+
+  update(config: MixerConfig): void {
+    this.config = config;
+    const { bpm } = this;
+    const { master, channels } = config;
+    this.master.update({ ...master, pan: 0, audible: true, bpm });
     const audible = audibleChannels(channels);
     for (const [id, strip] of this.strips) {
       if (channels.some((c) => c.id === id)) continue;
@@ -30,7 +44,7 @@ export class Mixer {
       this.strips.delete(id);
     }
     for (const { id, volume, pan, effects } of channels) {
-      const settings = { volume, pan, audible: audible.has(id), effects };
+      const settings = { volume, pan, audible: audible.has(id), effects, bpm };
       const strip = this.strips.get(id);
       if (strip) {
         strip.update(settings);
@@ -62,14 +76,27 @@ export class Mixer {
 
   /** What a channel, or MASTER_ID, sounds like now. Null if it doesn't exist or nobody is watching. */
   levelsOf(channelId: string): Levels | null {
-    const strip = channelId === MASTER_ID ? this.master : this.strips.get(channelId);
-    return strip?.readLevels() ?? null;
+    return this.stripOf(channelId)?.readLevels() ?? null;
+  }
+
+  /** How much a compressor turns the sound down now, in dB. Null for other effects. */
+  reductionOf(channelId: string, effectId: string): number | null {
+    return this.stripOf(channelId)?.chain.reductionOf(effectId) ?? null;
+  }
+
+  /** Stop echoes and reverb that are still ringing out. */
+  silence(): void {
+    for (const strip of [this.master, ...this.strips.values()]) strip.chain.silence();
   }
 
   dispose(): void {
     for (const strip of this.strips.values()) strip.dispose();
     this.strips.clear();
     this.master.dispose();
+  }
+
+  private stripOf(channelId: string): ChannelStrip | undefined {
+    return channelId === MASTER_ID ? this.master : this.strips.get(channelId);
   }
 
   private setMetered(metered: boolean): void {

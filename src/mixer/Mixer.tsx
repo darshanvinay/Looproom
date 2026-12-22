@@ -6,6 +6,7 @@ import { Knob } from '../ui/Knob';
 import { MuteLight } from '../ui/MuteLight';
 import { FOCUS, RAISED } from '../ui/styles';
 import { ChannelPanel } from './ChannelPanel';
+import type { ReductionEngine } from './CompressorGraph';
 import { UNITY_POSITION, formatDecibels, formatPan, positionToVolume, volumeToPosition } from './decibels';
 import { EffectList } from './EffectList';
 import { EffectPanel } from './EffectPanel';
@@ -13,7 +14,7 @@ import { LevelMeter, type MeterEngine } from './LevelMeter';
 import { CHANNEL_COLORS, MAX_CHANNELS, effectsOf, newChannelId, newEffectId, type ChannelChange, type MixerAction } from './mixerState';
 
 interface MixerProps {
-  engine: MeterEngine;
+  engine: MeterEngine & ReductionEngine;
   project: ProjectState;
   dispatch: ProjectDispatch;
 }
@@ -130,6 +131,8 @@ export function Mixer({ engine, project, dispatch }: MixerProps) {
       {effect && (
         <EffectPanel
           key={effect.id}
+          engine={engine}
+          channelId={channelId}
           effect={effect}
           index={effects.indexOf(effect)}
           count={effects.length}

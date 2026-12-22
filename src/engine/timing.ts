@@ -9,6 +9,7 @@
 
 export const MIN_BPM = 20;
 export const MAX_BPM = 999;
+export const DEFAULT_BPM = 120;
 
 export function clampBpm(bpm: number): number {
   if (!Number.isFinite(bpm)) {

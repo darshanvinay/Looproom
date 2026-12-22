@@ -9,37 +9,55 @@ export const SETTLE_MS = 50;
  */
 export const WARM_UP_MS = 20;
 
-interface Branch {
-  node: AudioNode;
+/** One node, or several connected ones, with a way in and a way out. */
+export interface Section {
+  readonly input: AudioNode;
+  readonly output: AudioNode;
+  /** Disconnect what is inside, and the way out. */
+  dispose(): void;
+}
+
+export const sectionOf = (node: AudioNode): Section => ({ input: node, output: node, dispose: () => node.disconnect() });
+
+interface Branch<S> {
+  section: S;
+  /** Lets sound in gently. An echo or a reverb would play a sudden start back as a click. */
+  entry: GainNode;
   fade: GainNode;
 }
 
 /**
- * A node that can be replaced while sound runs through it:
+ * A section that can be replaced while sound runs through it:
  *
- *   source -> node -> fade -> destination
+ *   source -> entry -> section -> fade -> destination
  *
- * For settings the browser can't change on a node in place. The new node warms up
+ * For settings that can't be changed in place. The new section warms up
  * unheard, then fades in while the old one fades out and is disconnected.
  */
-export class Crossfade {
-  private current: Branch;
+export class Crossfade<S extends Section = Section> {
+  private current: Branch<S>;
   /** Warming up. */
-  private next: { branch: Branch; timer: ReturnType<typeof setTimeout> } | null = null;
-  private readonly leaving = new Map<Branch, ReturnType<typeof setTimeout>>();
+  private next: { branch: Branch<S>; timer: ReturnType<typeof setTimeout> } | null = null;
+  private readonly leaving = new Map<Branch<S>, ReturnType<typeof setTimeout>>();
 
   constructor(
     private readonly context: BaseAudioContext,
     private readonly source: AudioNode,
     private readonly destination: AudioNode,
-    node: AudioNode,
+    section: S,
   ) {
-    this.current = this.add(node, 1);
+    this.current = this.add(section, 1);
   }
 
-  replace(node: AudioNode): void {
+  /** The one that is heard, and the one that is about to be. */
+  get sections(): readonly S[] {
+    return this.next ? [this.current.section, this.next.branch.section] : [this.current.section];
+  }
+
+  replace(section: S): void {
     this.dropNext();
-    const branch = this.add(node, 0);
+    const branch = this.add(section, 0);
+    glide(branch.entry.gain, 1, this.context);
     this.next = { branch, timer: setTimeout(() => this.switchTo(branch), WARM_UP_MS) };
   }
 
@@ -52,7 +70,7 @@ export class Crossfade {
     this.remove(this.current);
   }
 
-  private switchTo(branch: Branch): void {
+  private switchTo(branch: Branch<S>): void {
     const old = this.current;
     this.current = branch;
     this.next = null;
@@ -68,19 +86,23 @@ export class Crossfade {
     this.next = null;
   }
 
-  private add(node: AudioNode, level: number): Branch {
+  private add(section: S, level: number): Branch<S> {
+    const entry = this.context.createGain();
     const fade = this.context.createGain();
+    entry.gain.value = level;
     fade.gain.value = level;
-    this.source.connect(node);
-    node.connect(fade);
+    this.source.connect(entry);
+    entry.connect(section.input);
+    section.output.connect(fade);
     fade.connect(this.destination);
-    return { node, fade };
+    return { section, entry, fade };
   }
 
-  private remove(branch: Branch): void {
+  private remove(branch: Branch<S>): void {
     this.leaving.delete(branch);
-    this.source.disconnect(branch.node);
-    branch.node.disconnect();
+    this.source.disconnect(branch.entry);
+    branch.entry.disconnect();
+    branch.section.dispose();
     branch.fade.disconnect();
   }
 }

@@ -38,7 +38,7 @@ export function ChannelPanel({ project, dispatch, channel, nameField, children }
       {channel ? (
         <>
           <NameField key={channel.id} name={channel.name} field={nameField} onRename={(name) => change({ name })} />
-          <div role="group" aria-label="Channel colour" className="flex gap-1">
+          <div role="group" aria-label="Channel colour" className="flex shrink-0 gap-1">
             {COLOR_NAMES.map((color) => (
               <button
                 key={color}
@@ -143,7 +143,7 @@ function NameField({ name, field, onRename }: { name: string; field: RefObject<H
         if (e.key === 'Enter') e.currentTarget.blur();
         else if (e.key === 'Escape') setText(name);
       }}
-      className={`h-8 w-full px-2 text-[15px] ${LCD} ${FOCUS}`}
+      className={`h-8 w-full shrink-0 px-2 text-[15px] ${LCD} ${FOCUS}`}
     />
   );
 }

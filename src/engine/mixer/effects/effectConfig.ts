@@ -45,6 +45,15 @@ export const EFFECTS = {
     highGain: eqGain,
     highCut: frequency(HIGHEST_FREQUENCY),
   },
+  /** Threshold, knee and output are in dB, times in seconds. */
+  compressor: {
+    threshold: linear(-60, 0, -18),
+    ratio: log(1, 20, 3),
+    output: linear(-12, 24, 0),
+    attack: log(0.0005, 0.2, 0.01),
+    release: log(0.02, 1.5, 0.15),
+    knee: linear(0, 30, 6),
+  },
   /** Drive and output are in dB. Tone at the top of its range is off. */
   distortion: {
     drive: linear(0, 36, 12),
@@ -52,6 +61,28 @@ export const EFFECTS = {
     shape: { options: ['soft', 'tape', 'hard'], initial: 'soft' },
     tone: log(500, HIGHEST_FREQUENCY, HIGHEST_FREQUENCY),
     output: linear(-24, 12, 0),
+  },
+  /** `time` is a note length, or `free` to use `freeTime`, in seconds. */
+  delay: {
+    time: {
+      options: ['1/32', '1/16', '1/8T', '1/16D', '1/8', '1/4T', '1/8D', '1/4', '1/4D', '1/2', 'free'],
+      initial: '1/8D',
+    },
+    feedback: linear(0, 0.95, 0.4),
+    mix: linear(0, 1, 0.25),
+    freeTime: log(0.01, 2, 0.3),
+    pingPong: { options: ['off', 'on'], initial: 'off' },
+    lowCut: log(LOWEST_FREQUENCY, 2000, 150),
+    highCut: log(500, HIGHEST_FREQUENCY, 6000),
+  },
+  /** Decay and pre-delay are in seconds. */
+  reverb: {
+    size: linear(0, 1, 0.5),
+    decay: log(0.2, 6, 1.8),
+    mix: linear(0, 1, 0.25),
+    preDelay: linear(0, 0.2, 0.02),
+    damping: linear(0, 1, 0.5),
+    lowCut: log(LOWEST_FREQUENCY, 1000, 150),
   },
 } as const satisfies Record<string, Record<string, NumberParam | ChoiceParam>>;
 

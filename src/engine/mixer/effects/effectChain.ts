@@ -8,16 +8,18 @@ import { EffectSlot } from './effectSlot';
 export const DIP_MS = 20;
 
 /**
- * A channel's effects in order: source -> slot -> slot -> output.
+ * A channel's effects in order: source -> entrance -> slot -> slot -> output.
  *
  * Settings and bypass change inside the slots. Adding, removing or moving an
  * effect needs new connections, which would click, so the channel goes quiet
- * for a moment (DIP_MS + WARM_UP_MS) while they are made. Changes that arrive
- * meanwhile are made together.
+ * for a moment (DIP_MS + WARM_UP_MS) while they are made. So does the entrance,
+ * or a delay would hear the sound jump and repeat that as a click. Changes that
+ * arrive meanwhile are made together.
  */
 export class EffectChain {
   readonly output: GainNode;
   private readonly slots = new Map<string, { slot: EffectSlot; cable: Patch }>();
+  private readonly entrance: GainNode;
   private readonly start: Patch;
   /** Effect ids as they should be, and as they are connected. */
   private wanted: readonly string[] = [];
@@ -27,26 +29,40 @@ export class EffectChain {
 
   constructor(
     private readonly context: BaseAudioContext,
-    source: AudioNode,
+    private readonly source: AudioNode,
     effects: readonly EffectConfig[],
+    bpm: number,
   ) {
     this.output = context.createGain();
-    this.start = new Patch(source);
-    this.setSlots(effects);
+    this.entrance = context.createGain();
+    source.connect(this.entrance);
+    this.start = new Patch(this.entrance);
+    this.setSlots(effects, bpm);
     this.connect();
   }
 
-  update(effects: readonly EffectConfig[]): void {
-    this.setSlots(effects);
+  update(effects: readonly EffectConfig[], bpm: number): void {
+    this.setSlots(effects, bpm);
     if (this.phase === 'closing' || sameOrder(this.wanted, this.connected)) return;
     if (this.phase === 'warming up') return this.reconnect(); // already quiet
     this.phase = 'closing';
+    glide(this.entrance.gain, 0, this.context);
     glide(this.output.gain, 0, this.context);
     this.timer = setTimeout(() => this.reconnect(), DIP_MS);
   }
 
+  /** Stop echoes and reverb that are still ringing out. */
+  silence(): void {
+    for (const { slot } of this.slots.values()) slot.silence();
+  }
+
+  reductionOf(effectId: string): number | null {
+    return this.slots.get(effectId)?.slot.reduction ?? null;
+  }
+
   dispose(): void {
     clearTimeout(this.timer);
+    this.source.disconnect(this.entrance);
     this.start.connectTo(null);
     for (const { slot } of this.slots.values()) slot.dispose();
     this.slots.clear();
@@ -54,15 +70,15 @@ export class EffectChain {
   }
 
   /** Slots that are no longer wanted stay until the connections are changed. */
-  private setSlots(effects: readonly EffectConfig[]): void {
+  private setSlots(effects: readonly EffectConfig[], bpm: number): void {
     this.wanted = effects.map((e) => e.id);
     for (const effect of effects) {
       const existing = this.slots.get(effect.id);
       if (existing) {
-        existing.slot.update(effect);
+        existing.slot.update(effect, bpm);
         continue;
       }
-      const slot = new EffectSlot(this.context, effect);
+      const slot = new EffectSlot(this.context, effect, bpm);
       this.slots.set(effect.id, { slot, cable: new Patch(slot.output) });
     }
   }
@@ -70,6 +86,7 @@ export class EffectChain {
   private reconnect(): void {
     clearTimeout(this.timer);
     this.connect();
+    glide(this.entrance.gain, 1, this.context);
     this.phase = 'warming up';
     this.timer = setTimeout(() => {
       this.phase = 'open';

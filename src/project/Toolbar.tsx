@@ -105,9 +105,8 @@ export function Toolbar(props: ToolbarProps) {
         <button
           type="button"
           aria-label="Stop"
-          title="Stop (Space)"
+          title={playing ? 'Stop (Space)' : 'Silence echoes and reverb'}
           onClick={props.onStop}
-          disabled={!playing}
           className={transportButton}
         >
           <svg aria-hidden width={15} height={15} viewBox="0 0 16 16">

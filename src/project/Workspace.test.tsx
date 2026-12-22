@@ -38,6 +38,8 @@ function createFakeEngine() {
     setMixer: vi.fn((mixer: MixerConfig) => void (engine.mixer = mixer)),
     setMelodyChannel: vi.fn(),
     watchLevels: vi.fn(() => () => {}),
+    reductionOf: vi.fn((_channel: string, _effect: string) => null as number | null),
+    silenceEffects: vi.fn(),
     levelsOf: vi.fn((_id: string) => null as Levels | null),
     setLoop: vi.fn((loop: LoopRange | null) => void (engine.loop = loop)),
     setBpm: vi.fn((bpm: number) => void (engine.bpm = bpm)),
@@ -270,6 +272,27 @@ describe('Workspace', () => {
           pick('Add effect', 'eq');
           expect(engine.mixer!.master.effects).toHaveLength(1);
           expect(effects()).toHaveLength(2);
+        });
+
+        it('has controls for every effect', async () => {
+          const last = () => effects().at(-1)!.settings;
+          pick('Add effect', 'compressor');
+          slide('Ratio', '1');
+          expect(last()).toMatchObject({ ratio: 20 });
+          engine.reductionOf.mockReturnValue(12);
+          await nextFrames();
+          expect(screen.getByTestId('reduction').style.transform).toBe('scaleY(0.5)');
+          pick('Add effect', 'delay');
+          expect(screen.queryByRole('slider', { name: 'Free time' })).toBeNull();
+          fireEvent.change(screen.getByRole('combobox', { name: 'Time' }), { target: { value: 'free' } });
+          slide('Free time', '1');
+          click(/More/);
+          fireEvent.click(screen.getByRole('checkbox', { name: 'Ping-pong' }));
+          expect(last()).toMatchObject({ time: 'free', freeTime: 2, pingPong: 'on' });
+          pick('Add effect', 'reverb');
+          slide('Size', '1');
+          slide('Decay', '0');
+          expect(last()).toMatchObject({ size: 1, decay: 0.2 });
         });
 
         it('turns off, moves and deletes one, with undo', () => {
@@ -887,7 +910,6 @@ describe('Workspace', () => {
     beforeEach(() => click('Channel rack'));
 
     it('plays and stops the open pattern, with buttons or the space bar', async () => {
-      expect(button('Stop')).toHaveProperty('disabled', true);
       await act(async () => click('Play'));
       expect(engine.start).toHaveBeenCalledTimes(1);
       expect(button('Play')).toHaveProperty('disabled', true);
@@ -897,6 +919,14 @@ describe('Workspace', () => {
       expect(engine.isPlaying).toBe(true);
       fireEvent.keyDown(document.body, { code: 'Space' });
       expect(engine.isPlaying).toBe(false);
+    });
+
+    it('silences what still rings when Stop is pressed again', async () => {
+      await act(async () => click('Play'));
+      click('Stop');
+      expect(engine.silenceEffects).not.toHaveBeenCalled();
+      click('Stop');
+      expect(engine.silenceEffects).toHaveBeenCalledTimes(1);
     });
 
     it('stays stopped if Stop wins while Play is still starting', async () => {
