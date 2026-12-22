@@ -727,6 +727,14 @@ export function quantizeAction({ clip, selectedIds, snap }: PianoRollState): Pia
   return { type: 'quantize', ids: selectedIds.length > 0 ? selectedIds : clip.notes.map((n) => n.id), grid: snap };
 }
 
+/**
+ * Makes the selected notes touch, or all of them. One selected note counts as
+ * none: it has no other to reach, and the note drawn last is always selected.
+ */
+export function legatoAction({ clip, selectedIds }: PianoRollState): PianoRollAction {
+  return { type: 'legato', ids: selectedIds.length > 1 ? selectedIds : clip.notes.map((n) => n.id) };
+}
+
 /** Length, velocity and Clear, for the window's title bar. */
 export function PianoRollTools({ state, dispatch }: Pick<PianoRollProps, 'state' | 'dispatch'>) {
   const { clip, selectedIds } = state;

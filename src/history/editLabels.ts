@@ -42,6 +42,7 @@ const PIANO_ROLL: Partial<Record<PianoRollAction['type'], string>> = {
   sliceNotes: 'slice notes',
   paintNotes: 'paint notes',
   quantize: 'quantize',
+  legato: 'connect notes',
   clear: 'clear notes',
   setBars: 'melody length',
   setInstrument: 'instrument',

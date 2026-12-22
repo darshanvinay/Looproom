@@ -149,6 +149,14 @@ describe('pianoRollReducer', () => {
     expect(pianoRollReducer(next, { type: 'quantize', ids: ['a', 'b', 'c'], grid: 4 })).toBe(next);
   });
 
+  it('connects notes: each ends where the next starts', () => {
+    const state = run({ type: 'setSnap', snap: 1 / 2 }, add('a', 60, 0, 1), add('b', 64, 0, 2), add('c', 62, 4, 8), add('d', 65, 6, 1));
+    const connect = (...ids: string[]) => pianoRollReducer(state, { type: 'legato', ids }).clip.notes.map((n) => n.duration);
+    expect(connect('a', 'b', 'c', 'd')).toEqual([4, 4, 2, 1]); // the chord together, the overlap shortened, the last as it was
+    expect(connect('a', 'd')).toEqual([6, 2, 8, 1]); // only what is given
+    expect(connect('d')).toEqual([1, 2, 8, 1]);
+  });
+
   it('makes a group louder together', () => {
     const state = run(add('a', 60, 0, 2, 50), add('b', 60, 4, 2, 120));
     const next = pianoRollReducer(state, { type: 'shiftVelocities', origins: state.clip.notes, delta: 20 });

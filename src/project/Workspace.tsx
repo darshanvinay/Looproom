@@ -18,7 +18,7 @@ import { ChannelSelect } from '../mixer/ChannelSelect';
 import type { ReductionEngine } from '../mixer/CompressorGraph';
 import type { MeterEngine } from '../mixer/LevelMeter';
 import { Mixer } from '../mixer/Mixer';
-import { PianoRoll, PianoRollTools, quantizeAction } from '../pianoRoll/PianoRoll';
+import { PianoRoll, PianoRollTools, legatoAction, quantizeAction } from '../pianoRoll/PianoRoll';
 import type { PianoRollAction } from '../pianoRoll/pianoRollState';
 import { Sequencer } from '../sequencer/Sequencer';
 import type { SequencerAction } from '../sequencer/sequencerState';
@@ -77,7 +77,7 @@ const TOOL_HINTS: Record<ToolId, string> = {
   slip: 'Drag a clip to move the music inside it. The clip stays where it is.',
 };
 
-const EDIT_MENU = ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', 'duplicateClips', 'duplicateNotes', 'deleteClips', 'deleteNotes', 'quantize', 'loopSelection'];
+const EDIT_MENU = ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', 'duplicateClips', 'duplicateNotes', 'deleteClips', 'deleteNotes', 'quantize', 'legato', 'loopSelection'];
 
 const EDITOR_HEIGHTS: Record<EditorId, number> = { pianoRoll: 420, channelRack: 300, mixer: 400 };
 const EDITOR_FOR: Record<TrackSource, 'channelRack' | 'pianoRoll'> = { drums: 'channelRack', melody: 'pianoRoll' };
@@ -418,6 +418,16 @@ export function Workspace({ engine, store, assetLibrary, clipboard, opened, onOp
       pane: 'pianoRoll',
       enabled: project.pianoRoll.clip.notes.length > 0,
       run: () => dispatchPianoRoll(quantizeAction(project.pianoRoll)),
+    },
+    {
+      id: 'legato',
+      label: 'Connect notes',
+      help: 'Stretch each note to the next one',
+      // Control on a Mac too: Cmd+L is the browser's address bar.
+      shortcuts: ['ctrl+l'],
+      pane: 'pianoRoll',
+      enabled: project.pianoRoll.clip.notes.length > 1,
+      run: () => dispatchPianoRoll(legatoAction(project.pianoRoll)),
     },
     ...toolCommands,
     { id: 'cancel', label: 'Cancel a drag, go back to Select, or deselect', shortcuts: ['escape'], run: cancel },

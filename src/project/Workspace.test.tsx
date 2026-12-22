@@ -935,6 +935,20 @@ describe('Workspace', () => {
       expect(noteEls()).toHaveLength(4);
     });
 
+    it('connects all the notes with Control+L, in one step', () => {
+      click('Piano roll');
+      for (const step of [0, 4, 10]) drawNote(step); // the last one is selected
+      const widths = () => noteEls().map((el) => parseFloat(el.style.width));
+      const before = widths();
+      expect(key('l', { ctrlKey: true })).toBe(false); // default prevented
+      const [first, second, last] = widths();
+      expect(second! - first!).toBeCloseTo(2 * CELL_WIDTH);
+      expect(first).toBeGreaterThan(before[0]!);
+      expect(last).toBe(before[2]);
+      undo();
+      expect(widths()).toEqual(before);
+    });
+
     it('duplicates notes without touching what was copied', () => {
       click('Add Beat 1 to the playlist');
       key('c', { ctrlKey: true });

@@ -28,6 +28,9 @@ tools with their names, icons and letters (the ones FL Studio uses).
 - **Pencil shortens** a clip that has no room. **Paint skips** places that are taken.
 - **A fast pointer misses nothing**: `pointsBetween` fills in the way it went.
 - **Quantize (Q)** moves note starts to the grid, for the selected notes or for all.
+- **Connect notes (Ctrl+L, also on a Mac)** ends each note where the next one starts,
+  shortening those that overlap. Chords end together and the last note stays. It
+  takes the selected notes, or all of them if fewer than two are selected.
 - Dragging notes moves them by whole grid cells, so notes off the grid stay off it.
 
 The playlist's tools are in `useTimelineTools`, the piano roll's in `PianoRoll`.

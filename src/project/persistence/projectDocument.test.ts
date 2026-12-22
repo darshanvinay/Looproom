@@ -136,6 +136,7 @@ describe('round trip', () => {
         () => arrangement({ type: 'drawClip', clip: { id: `d${i}`, trackId: track, patternId: state.openPatternIds[track], start: between(-9, 900), length: between(-9, 200) } }),
         () => arrangement({ type: 'paintClips', clips: [0, 16, 32].map((start) => ({ id: `b${i}-${start}`, trackId: track, patternId: state.openPatternIds[track], start, length: 16 })) }),
         () => pianoRoll({ type: 'setSnap', snap: pick(NOTE_SNAP_OPTIONS).steps }),
+        () => pianoRoll({ type: 'legato', ids: someNotes.map((n) => n.id) }),
         () => pianoRoll({ type: 'quantize', ids: someNotes.map((n) => n.id), grid: pick(NOTE_SNAP_OPTIONS).steps }),
         () => pianoRoll({ type: 'setMuted', ids: someNotes.map((n) => n.id), muted: random() < 0.6 }),
         () => pianoRoll({ type: 'sliceNotes', cuts: someNotes.map((n) => ({ id: n.id, newId: `${n.id}s${i}` })), at: between(0, clip.length) }),

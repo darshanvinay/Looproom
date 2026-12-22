@@ -76,6 +76,8 @@ export type PianoRollAction =
   | { type: 'paintNotes'; notes: readonly Note[] }
   /** Move the notes' starts to the nearest grid line. */
   | { type: 'quantize'; ids: readonly string[]; grid: number }
+  /** End each note where the next of them starts. Notes of a chord end together, and the last ones stay as they are. */
+  | { type: 'legato'; ids: readonly string[] }
   | { type: 'setSnap'; snap: number }
   | { type: 'clear' }
   | { type: 'setBars'; bars: number }
@@ -301,6 +303,14 @@ export function pianoRollReducer(state: PianoRollState, action: PianoRollAction)
       return updateNotes(state, state.clip.notes.filter((n) => ids.includes(n.id)), (o, note) => {
         const start = onGrid(Math.min(Math.round(o.start / grid) * grid, lastLine));
         return { ...note, start, duration: onGrid(Math.min(o.duration, length - start)) };
+      });
+    }
+    case 'legato': {
+      const group = state.clip.notes.filter((n) => action.ids.includes(n.id));
+      return updateNotes(state, group, (_, note) => {
+        // Starts closer than the shortest note belong to the same, strummed chord.
+        const later = group.map((n) => n.start).filter((start) => onGrid(start - note.start) >= MIN_DURATION);
+        return later.length === 0 ? note : { ...note, duration: onGrid(Math.min(...later) - note.start) };
       });
     }
     case 'setSnap':
