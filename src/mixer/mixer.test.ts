@@ -3,7 +3,9 @@ import { copyClips, pasteClipsActions } from '../clipboard/clipboard';
 import { createHistory, historyReducer } from '../history/history';
 import { createInitialProject, projectReducer, type ProjectAction, type ProjectState } from '../project/projectState';
 import { UNITY_POSITION, formatDecibels, formatPan, meterFill, positionToVolume, volumeToPosition } from './decibels';
-import { MAX_CHANNELS, type MixerAction } from './mixerState';
+import { EFFECT_TYPES, paramsOf } from '../engine';
+import { fromPosition, toPosition } from './effectControls';
+import { MAX_CHANNELS, MAX_EFFECTS, effectsOf, type MixerAction } from './mixerState';
 import { openMelodyChannel, routedSources } from './routing';
 
 const mixer = (action: MixerAction): ProjectAction => ({ type: 'mixer', action });
@@ -111,6 +113,48 @@ describe('settings', () => {
     expect(trackChannel(state.project, 'drums')).toBe('channel-drums');
     state = historyReducer(state, { type: 'undo' });
     expect(state.project).toEqual(createInitialProject());
+  });
+});
+
+describe('effects', () => {
+  const on = (channelId: string) => ({ channelId });
+  const add = (id: string, channelId = 'channel-drums'): ProjectAction => mixer({ type: 'addEffect', ...on(channelId), id, effect: 'eq' });
+  const ids = (p: ProjectState, channelId = 'channel-drums') => effectsOf(p.mixer, channelId).map((e) => e.id);
+
+  it('are added at the end, moved, turned off and removed, on channels and the Master', () => {
+    for (const channelId of ['channel-drums', 'master']) {
+      const state = run([add('a', channelId), add('b', channelId), add('c', channelId)]);
+      expect(ids(state, channelId)).toEqual(['a', 'b', 'c']);
+      expect(ids(run([mixer({ type: 'moveEffect', channelId, id: 'a', to: 1 })], state), channelId)).toEqual(['b', 'a', 'c']);
+      expect(ids(run([mixer({ type: 'moveEffect', channelId, id: 'c', to: -5 })], state), channelId)).toEqual(['c', 'a', 'b']);
+      expect(ids(run([mixer({ type: 'removeEffect', channelId, id: 'b' })], state), channelId)).toEqual(['a', 'c']);
+      const off = run([mixer({ type: 'setEffectEnabled', channelId, id: 'a', enabled: false })], state);
+      expect(effectsOf(off.mixer, channelId).map((e) => e.enabled)).toEqual([false, true, true]);
+    }
+  });
+
+  it('are limited, and nothing happens for one that is not there', () => {
+    const full = run(Array.from({ length: MAX_EFFECTS + 2 }, (_, i) => add(`e${i}`)));
+    expect(ids(full)).toHaveLength(MAX_EFFECTS);
+    const nothing = [add('x', 'gone'), mixer({ type: 'moveEffect', ...on('channel-drums'), id: 'gone', to: 0 }), mixer({ type: 'removeEffect', ...on('master'), id: 'gone' })];
+    expect(run(nothing, full)).toBe(full);
+  });
+
+  it('leave the other channels as they were, so the engine skips them', () => {
+    const before = run([add('a')]);
+    const after = run([mixer({ type: 'setEffect', ...on('channel-drums'), id: 'a', settings: { lowGain: 3 } })], before);
+    expect(after.mixer.channels[1]).toBe(before.mixer.channels[1]);
+    expect(after.mixer.master).toBe(before.mixer.master);
+    expect(effectsOf(after.mixer, 'channel-drums')[0]).toMatchObject({ settings: { lowGain: 3, highGain: 0 } });
+  });
+
+  it('put every setting on a knob and back', () => {
+    for (const type of EFFECT_TYPES) {
+      for (const param of Object.values(paramsOf(type))) {
+        if ('options' in param) continue;
+        for (const value of [param.min, param.initial, param.max]) expect(fromPosition(param, toPosition(param, value))).toBeCloseTo(value, 6);
+      }
+    }
   });
 });
 

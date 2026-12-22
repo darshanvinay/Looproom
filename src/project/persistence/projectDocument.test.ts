@@ -1,6 +1,7 @@
 import { NOTE_SNAP_OPTIONS } from '../../pianoRoll/pianoRollState';
 import { describe, expect, it } from 'vitest';
-import { SYNTH_PRESETS } from '../../engine';
+import { EFFECT_TYPES, SYNTH_PRESETS } from '../../engine';
+import { effectsOf } from '../../mixer/mixerState';
 import { createInstrument, withSound } from '../../sounds/sound';
 import { createInitialProject, projectReducer, type ProjectAction, type ProjectState } from '../projectState';
 import { PROJECT_VERSION, contentOf, deserializeProject, serializeProject } from './projectDocument';
@@ -30,6 +31,13 @@ const song = run([
   mixer({ type: 'setChannel', id: 'channel-melody', change: { soloed: true, muted: true } }),
   mixer({ type: 'setMasterVolume', volume: 0.9 }),
   mixer({ type: 'addChannel', id: 'extra' }),
+  mixer({ type: 'addEffect', channelId: 'channel-drums', id: 'fx1', effect: 'eq' }),
+  mixer({ type: 'setEffect', channelId: 'channel-drums', id: 'fx1', settings: { lowGain: 4.5, highCut: 9000 } }),
+  mixer({ type: 'addEffect', channelId: 'channel-drums', id: 'fx2', effect: 'distortion' }),
+  mixer({ type: 'setEffect', channelId: 'channel-drums', id: 'fx2', settings: { shape: 'tape' } }),
+  mixer({ type: 'moveEffect', channelId: 'channel-drums', id: 'fx2', to: 0 }),
+  mixer({ type: 'addEffect', channelId: 'master', id: 'fx3', effect: 'eq' }),
+  mixer({ type: 'setEffectEnabled', channelId: 'master', id: 'fx3', enabled: false }),
   { type: 'route', source: { kind: 'drum', id: 'kick' }, channelId: 'extra' },
   { type: 'route', source: { kind: 'melody', id: 'melody-1' }, channelId: 'extra' },
   arrangement({ type: 'addTrack', id: 't3' }),
@@ -133,6 +141,18 @@ describe('round trip', () => {
         () => arrangement({ type: 'setTrackMuted', trackId: track, muted: random() < 0.5 }),
         () => mixer({ type: 'setChannel', id: pick([...state.mixer.channels, { id: 'gone' }]).id, change: { volume: between(-1, 4), pan: between(-2, 2), name: pick(['', ' ', 'x'.repeat(90), 'Lead']), muted: random() < 0.5, soloed: random() < 0.5 } }),
         () => mixer({ type: 'setMasterVolume', volume: between(-1, 4) }),
+        () => {
+          const channelId = pick([...state.mixer.channels.map((c) => c.id), 'master', 'gone']);
+          const { id, settings } = pick([...effectsOf(state.mixer, channelId), { id: 'gone', settings: {} }]);
+          const names = Object.keys(settings);
+          return mixer(pick([
+            { type: 'addEffect', channelId, id: `fx${i}`, effect: pick(EFFECT_TYPES) },
+            { type: 'removeEffect', channelId, id },
+            { type: 'moveEffect', channelId, id, to: between(-3, 12) },
+            { type: 'setEffectEnabled', channelId, id, enabled: random() < 0.5 },
+            { type: 'setEffect', channelId, id, settings: names.length ? { [pick(names)]: pick([between(-50, 30000), between(-1, 2), 'hard', NaN]) } : {} },
+          ] as const));
+        },
         () => mixer({ type: 'addChannel', id: `ch${i}` }),
         () => mixer({ type: 'removeChannel', id: pick([...state.mixer.channels, { id: 'gone' }]).id }),
         () => ({
@@ -271,7 +291,12 @@ describe('invalid data', () => {
     ['a track on a missing channel', (d) => (d.arrangement.tracks[0].channelId = 'gone')],
     ['a melody on a missing channel', (d) => (d.patterns[1].channelId = 'gone')],
     ['a drum on a missing channel', (d) => (d.mixer.drumRoutes.snare = 'gone')],
-    ['effects from a later version, which would be lost', (d) => d.mixer.channels[0].effects.push({ type: 'reverb' })],
+    ['an effect from a later version, which would be lost', (d) => (d.mixer.channels[0].effects[0].type = 'vocoder')],
+    ['sends from a later version', (d) => d.mixer.sends.push({ id: 's' })],
+    ['an effect setting out of range', (d) => (d.mixer.channels[0].effects[1].settings.lowGain = 40)],
+    ['a missing effect setting', (d) => delete d.mixer.master.effects[0].settings.lowCut],
+    ['an unknown distortion shape', (d) => (d.mixer.channels[0].effects[0].settings.shape = 'square')],
+    ['two effects with one id', (d) => (d.mixer.channels[0].effects[0].id = 'fx1')],
     ['a missing track', (d) => (d.arrangement.tracks.length = 1)],
     ['two drum tracks', (d) => (d.arrangement.tracks[1].source = 'drums')],
     ['a clip of a missing pattern', (d) => (d.arrangement.clips[0].patternId = 'gone')],

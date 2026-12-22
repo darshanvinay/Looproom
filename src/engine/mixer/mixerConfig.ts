@@ -1,3 +1,5 @@
+import type { EffectConfig } from './effects/effectConfig';
+
 /**
  * The mixer as the engine needs it: plain data and pure functions, no Web
  * Audio. Names and colours are the app's business and are ignored here.
@@ -17,14 +19,16 @@ export interface ChannelConfig {
   pan: number;
   muted: boolean;
   soloed: boolean;
+  /** In the order the sound passes them. An id never changes its type. */
+  effects: readonly EffectConfig[];
 }
 
 export interface MixerConfig {
-  master: { volume: number };
+  master: { volume: number; effects: readonly EffectConfig[] };
   channels: readonly ChannelConfig[];
 }
 
-export const EMPTY_MIXER: MixerConfig = { master: { volume: 1 }, channels: [] };
+export const EMPTY_MIXER: MixerConfig = { master: { volume: 1, effects: [] }, channels: [] };
 
 /** The channels that are heard. Mute wins over solo; a solo silences every channel that isn't soloed. */
 export function audibleChannels(channels: readonly Pick<ChannelConfig, 'id' | 'muted' | 'soloed'>[]): ReadonlySet<string> {

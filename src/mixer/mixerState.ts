@@ -1,4 +1,15 @@
-import { MASTER_ID, MAX_CHANNEL_VOLUME, type ChannelConfig, type InstrumentId, type MixerConfig, type TrackSource } from '../engine';
+import {
+  MASTER_ID,
+  MAX_CHANNEL_VOLUME,
+  createEffectConfig,
+  withSettings,
+  type EffectConfig,
+  type EffectType,
+  type ChannelConfig,
+  type InstrumentId,
+  type MixerConfig,
+  type TrackSource,
+} from '../engine';
 
 /**
  * Everything the mixer edits, as plain data. Pure reducer: no React, no Web
@@ -31,17 +42,25 @@ export interface MixerState extends MixerConfig {
   drumRoutes: Readonly<Record<InstrumentId, string>>;
 }
 
-export type ChannelChange = Partial<Omit<MixerChannel, 'id'>>;
+export type ChannelChange = Partial<Omit<MixerChannel, 'id' | 'effects'>>;
 
 export type MixerAction =
   | { type: 'setMasterVolume'; volume: number }
   | { type: 'setChannel'; id: string; change: ChannelChange }
   | { type: 'addChannel'; id: string; name?: string; color?: ChannelColor }
   /** What played through it goes to the Master, or back to its track's channel. */
-  | { type: 'removeChannel'; id: string };
+  | { type: 'removeChannel'; id: string }
+  /** `channelId` can be MASTER_ID in all of these. */
+  | { type: 'addEffect'; channelId: string; id: string; effect: EffectType }
+  | { type: 'removeEffect'; channelId: string; id: string }
+  /** `to` is its place among the others, from 0. */
+  | { type: 'moveEffect'; channelId: string; id: string; to: number }
+  | { type: 'setEffectEnabled'; channelId: string; id: string; enabled: boolean }
+  | { type: 'setEffect'; channelId: string; id: string; settings: Readonly<Record<string, number | string>> };
 
 /** One for every track there can be, and as many again. */
 export const MAX_CHANNELS = 64;
+export const MAX_EFFECTS = 8;
 export const MAX_NAME_LENGTH = 40;
 
 /** The channel a track gets when it is added. */
@@ -49,12 +68,12 @@ export const channelIdOf = (trackId: string) => `channel-${trackId}`;
 export const colorOf = (source: TrackSource): ChannelColor => (source === 'drums' ? 'orange' : 'green');
 
 export function createChannel(id: string, name: string, color: ChannelColor): MixerChannel {
-  return { id, name, color, volume: 1, pan: 0, muted: false, soloed: false };
+  return { id, name, color, volume: 1, pan: 0, muted: false, soloed: false, effects: [] };
 }
 
 export function createMixer(tracks: readonly { name: string; source: TrackSource; channelId: string }[]): MixerState {
   return {
-    master: { volume: 1 },
+    master: { volume: 1, effects: [] },
     channels: tracks.map((t) => createChannel(t.channelId, t.name, colorOf(t.source))),
     drumRoutes: {},
   };
@@ -66,6 +85,17 @@ export function newChannelId(): string {
   idCounter += 1;
   return `channel-${Date.now().toString(36)}-${idCounter}`;
 }
+
+let effectCounter = 0;
+/** Fresh effect id. */
+export function newEffectId(): string {
+  effectCounter += 1;
+  return `effect-${Date.now().toString(36)}-${effectCounter}`;
+}
+
+/** The effects of a channel or of the Master. */
+export const effectsOf = ({ master, channels }: MixerState, channelId: string): readonly EffectConfig[] =>
+  (channelId === MASTER_ID ? master : channels.find((c) => c.id === channelId))?.effects ?? [];
 
 export const channelExists = ({ channels }: MixerState, id: string) => id === MASTER_ID || channels.some((c) => c.id === id);
 
@@ -92,7 +122,41 @@ export function mixerReducer(state: MixerState, action: MixerAction): MixerState
         channels: state.channels.filter((c) => c.id !== action.id),
         drumRoutes: Object.fromEntries(Object.entries(state.drumRoutes).filter(([, id]) => id !== action.id)),
       };
+    case 'addEffect':
+      return editEffects(state, action.channelId, (effects) =>
+        effects.length >= MAX_EFFECTS || effects.some((e) => e.id === action.id)
+          ? effects
+          : [...effects, createEffectConfig(action.id, action.effect)],
+      );
+    case 'removeEffect':
+      return editEffects(state, action.channelId, (effects) => effects.filter((e) => e.id !== action.id));
+    case 'moveEffect':
+      return editEffects(state, action.channelId, (effects) => {
+        const moved = effects.find((e) => e.id === action.id);
+        if (!moved) return effects;
+        const others = effects.filter((e) => e !== moved);
+        const to = clamp(Math.round(action.to), 0, others.length);
+        return [...others.slice(0, to), moved, ...others.slice(to)];
+      });
+    case 'setEffectEnabled':
+      return editEffects(state, action.channelId, (effects) =>
+        effects.map((e) => (e.id === action.id ? { ...e, enabled: action.enabled } : e)),
+      );
+    case 'setEffect':
+      return editEffects(state, action.channelId, (effects) =>
+        effects.map((e) => (e.id === action.id ? withSettings(e, action.settings) : e)),
+      );
   }
+}
+
+function editEffects(state: MixerState, channelId: string, edit: (effects: readonly EffectConfig[]) => readonly EffectConfig[]): MixerState {
+  if (!channelExists(state, channelId)) return state;
+  const before = effectsOf(state, channelId);
+  const effects = edit(before);
+  // Same effects in the same places: nothing to undo, and nothing for the engine to do.
+  if (effects.length === before.length && effects.every((e, i) => e === before[i])) return state;
+  if (channelId === MASTER_ID) return { ...state, master: { ...state.master, effects } };
+  return { ...state, channels: state.channels.map((c) => (c.id === channelId ? { ...c, effects } : c)) };
 }
 
 /** Only values a channel can have. */

@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { MASTER_ID } from '../engine';
+import { MASTER_ID, type EffectType } from '../engine';
 import type { ProjectDispatch } from '../history/useProjectHistory';
 import type { ProjectState } from '../project/projectState';
 import { Knob } from '../ui/Knob';
@@ -7,8 +7,10 @@ import { MuteLight } from '../ui/MuteLight';
 import { FOCUS, RAISED } from '../ui/styles';
 import { ChannelPanel } from './ChannelPanel';
 import { UNITY_POSITION, formatDecibels, formatPan, positionToVolume, volumeToPosition } from './decibels';
+import { EffectList } from './EffectList';
+import { EffectPanel } from './EffectPanel';
 import { LevelMeter, type MeterEngine } from './LevelMeter';
-import { CHANNEL_COLORS, MAX_CHANNELS, newChannelId, type ChannelChange } from './mixerState';
+import { CHANNEL_COLORS, MAX_CHANNELS, effectsOf, newChannelId, newEffectId, type ChannelChange, type MixerAction } from './mixerState';
 
 interface MixerProps {
   engine: MeterEngine;
@@ -23,6 +25,20 @@ export function Mixer({ engine, project, dispatch }: MixerProps) {
   const nameField = useRef<HTMLInputElement>(null);
   // It may have been deleted, or undone.
   const selected = channels.find((c) => c.id === selectedId);
+
+  const channelId = selected?.id ?? MASTER_ID;
+  const effects = effectsOf(project.mixer, channelId);
+  /** The effect shown last on each channel. */
+  const [shownEffects, setShownEffects] = useState<Readonly<Record<string, string>>>({});
+  const effect = effects.find((e) => e.id === shownEffects[channelId]) ?? effects[0];
+  const showEffect = (id: string) => setShownEffects((shown) => ({ ...shown, [channelId]: id }));
+  const edit = (action: MixerAction) => dispatch({ type: 'mixer', action });
+  const addEffect = (type: EffectType) => {
+    const id = newEffectId();
+    edit({ type: 'addEffect', channelId, id, effect: type });
+    showEffect(id);
+  };
+  const moveEffect = (id: string, to: number) => edit({ type: 'moveEffect', channelId, id, to });
 
   const addChannel = () => {
     const id = newChannelId();
@@ -99,7 +115,28 @@ export function Mixer({ engine, project, dispatch }: MixerProps) {
           + Add channel
         </button>
       </div>
-      <ChannelPanel project={project} dispatch={dispatch} channel={selected} nameField={nameField} />
+      <ChannelPanel project={project} dispatch={dispatch} channel={selected} nameField={nameField}>
+        <EffectList
+          key={channelId}
+          effects={effects}
+          selectedId={effect?.id}
+          onSelect={showEffect}
+          onAdd={addEffect}
+          onRemove={(id) => edit({ type: 'removeEffect', channelId, id })}
+          onMove={moveEffect}
+          onEnabledChange={(id, enabled) => edit({ type: 'setEffectEnabled', channelId, id, enabled })}
+        />
+      </ChannelPanel>
+      {effect && (
+        <EffectPanel
+          key={effect.id}
+          effect={effect}
+          index={effects.indexOf(effect)}
+          count={effects.length}
+          onMove={(to) => moveEffect(effect.id, to)}
+          onChange={(settings) => edit({ type: 'setEffect', channelId, id: effect.id, settings })}
+        />
+      )}
     </div>
   );
 }

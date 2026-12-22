@@ -7,8 +7,8 @@ drum sounds, melodies, recordings ─► SourceOutput ─► channel ─► Mast
                                      (track mute)
 metronome, sounds being tried ──────────────────────────────────────────► speakers
 
-channel:  input (stereo) ─► fader ─► pan ─► gate (mute, solo) ─► Master
-                                             └► meter, only while the mixer is open
+channel:  input (stereo) ─► effects ─► fader ─► pan ─► gate (mute, solo) ─► Master
+                                                         └► meter, only while the mixer is open
 ```
 
 ## Rules
@@ -60,6 +60,7 @@ src/engine/mixer/
   sourceOutput.ts   Where one sound leaves its track
   patch.ts          A cable that can be moved
   meter.ts          Peak levels
+  effects/          See effects.md
 src/mixer/
   mixerState.ts     Channels with names and colours, reducer (pure)
   routing.ts        What plays through which channel (pure)
@@ -73,5 +74,5 @@ channels of added and removed tracks, and deleting a channel.
 
 ## Not built yet
 
-Effects and send channels. The saved format has empty places for them, see
+Send channels. The saved format has empty places for them, see
 [persistence.md](persistence.md).

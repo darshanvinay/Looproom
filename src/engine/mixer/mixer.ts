@@ -22,15 +22,15 @@ export class Mixer {
   }
 
   update({ master, channels }: MixerConfig): void {
-    this.master.update({ volume: master.volume, pan: 0, audible: true });
+    this.master.update({ ...master, pan: 0, audible: true });
     const audible = audibleChannels(channels);
     for (const [id, strip] of this.strips) {
       if (channels.some((c) => c.id === id)) continue;
       strip.dispose();
       this.strips.delete(id);
     }
-    for (const { id, volume, pan } of channels) {
-      const settings = { volume, pan, audible: audible.has(id) };
+    for (const { id, volume, pan, effects } of channels) {
+      const settings = { volume, pan, audible: audible.has(id), effects };
       const strip = this.strips.get(id);
       if (strip) {
         strip.update(settings);

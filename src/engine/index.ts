@@ -30,6 +30,19 @@ export {
   type ChannelConfig,
   type MixerConfig,
 } from './mixer/mixerConfig';
+export {
+  EFFECTS,
+  EFFECT_TYPES,
+  createEffectConfig,
+  isValidSetting,
+  paramsOf,
+  withSettings,
+  type EffectConfig,
+  type EffectSettings,
+  type EffectType,
+  type NumberParam,
+} from './mixer/effects/effectConfig';
+export { eqFilters, responseOf } from './mixer/effects/filters';
 export type { Levels } from './mixer/meter';
 export {
   MAX_VELOCITY,
