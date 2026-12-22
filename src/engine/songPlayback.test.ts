@@ -267,6 +267,27 @@ describe('AudioEngine song mode', () => {
       expect(played()).toEqual([[at(0), 16 * STEP]]);
     });
 
+    it('begins partway into the recording, or with silence before it', async () => {
+      engine.setSong(withRecordings({ start: 2, length: 4, offset: 10 }, { start: 8, length: 8, offset: -2.5 }));
+      await settle();
+      await engine.start();
+      advanceTo(at(16));
+      expect(played()).toHaveLength(2);
+      expect(played()[0]).toEqual([at(2), 10 * STEP]);
+      expect(played()[1]![0]).toBeCloseTo(at(10.5), 9);
+      expect(played()[1]![1]).toBe(0);
+    });
+
+    it('plays straight through a slice, but not to a different part', async () => {
+      const cut = { start: 4, length: 4, offset: 4 };
+      engine.setSong(withRecordings({ length: 4 }, cut, { ...cut, start: 8, offset: 20 }));
+      await settle();
+      await engine.start();
+      advanceTo(at(10));
+      expect(played()).toEqual([[at(0), 0], [at(8), 20 * STEP]]);
+      expect(context.sources[0]!.stopTime).toBeCloseTo(at(8), 1);
+    });
+
     it('jumps back with the loop', async () => {
       engine.setSong(withRecordings({}));
       engine.setLoop({ start: 8, end: 16 });

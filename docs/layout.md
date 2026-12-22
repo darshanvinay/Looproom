@@ -20,8 +20,9 @@ Hint bar     what the open window does · save status
 - **Windows never interrupt playback.** While stopped, opening the piano roll or
   channel rack picks PAT and closing it picks SONG. While playing, only the
   PAT/SONG buttons change what plays, and that stops playback.
-- **Delete, Escape and the arrow keys go to the part of the screen used last**
-  (`activePane` in `Workspace`), because clips and notes can both be selected.
+- **Shortcuts go to the part of the screen used last** (`activePane` in
+  `Workspace`), because clips and notes can both be selected. See
+  [editing.md](editing.md).
 - **A playhead shows only where its own material is playing**: on the playlist
   in song mode, in the piano roll and channel rack in pattern mode.
 - **The mixer has no state of its own.** Drum strips are the channel rack's

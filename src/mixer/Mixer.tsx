@@ -1,14 +1,15 @@
-import type { Dispatch, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { TRACK_STYLES } from '../arrangement/trackStyles';
 import type { TrackMix } from '../engine';
-import type { ProjectAction, ProjectState } from '../project/projectState';
+import type { ProjectDispatch } from '../history/useProjectHistory';
+import type { ProjectState } from '../project/projectState';
 import { INSTRUMENTS } from '../sequencer/instruments';
 import { MuteLight } from '../ui/MuteLight';
 import { FOCUS } from '../ui/styles';
 
 interface MixerProps {
   project: ProjectState;
-  dispatch: Dispatch<ProjectAction>;
+  dispatch: ProjectDispatch;
 }
 
 /**

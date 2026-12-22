@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InstrumentConfig, MelodyClip } from '../engine';
 import { dragSound, type Sound } from '../sounds/sound';
 import { CELL_WIDTH, ROW_HEIGHT, VELOCITY_LANE_HEIGHT, topOfPitch } from './geometry';
-import { useReducer } from 'react';
+import { useReducer, useState } from 'react';
+import type { ToolId } from '../ui/tools';
 import { PianoRoll, PianoRollTools } from './PianoRoll';
 import { createInitialPianoRoll, pianoRollReducer } from './pianoRollState';
 import { useMelodySync, type PianoRollEngine } from './usePianoRollEngine';
@@ -35,10 +36,11 @@ function createFakeEngine() {
 function Harness({ engine }: { engine: PianoRollEngine }) {
   const [state, dispatch] = useReducer(pianoRollReducer, undefined, () => createInitialPianoRoll());
   useMelodySync(engine, state);
+  const [tool, setTool] = useState<ToolId>('pencil');
   return (
     <>
       <PianoRollTools state={state} dispatch={dispatch} />
-      <PianoRoll engine={engine} state={state} dispatch={dispatch} />
+      <PianoRoll engine={engine} state={state} dispatch={dispatch} tool={tool} onToolChange={setTool} />
     </>
   );
 }
@@ -122,17 +124,13 @@ describe('PianoRoll', () => {
     expect(notes()[0]).toMatchObject({ start: 0, duration: 7, pitch: 60 });
   });
 
-  it('deletes a note by double-click, right-click or the Delete key', () => {
+  it('deletes a note by double-click or right-click', () => {
     draw(0, 60);
     fireEvent.doubleClick(noteEl());
     expect(notes()).toHaveLength(0);
 
     draw(0, 60);
     fireEvent.contextMenu(noteEl());
-    expect(notes()).toHaveLength(0);
-
-    draw(0, 60);
-    fireEvent.keyDown(document.body, { key: 'Delete' });
     expect(notes()).toHaveLength(0);
   });
 
@@ -248,20 +246,6 @@ describe('PianoRoll', () => {
       expect(selectedCount()).toBe(1);
     });
 
-    it('Delete removes all selected notes, Escape deselects', () => {
-      drawThree();
-      fireEvent.pointerDown(notesEls()[0]!, { button: 0, shiftKey: true, ...at(0, 60) });
-      fireEvent.pointerUp(grid());
-      fireEvent.keyDown(document.body, { key: 'Escape' });
-      expect(selectedCount()).toBe(0);
-      fireEvent.pointerDown(notesEls()[0]!, { button: 0, shiftKey: true, ...at(0, 60) });
-      fireEvent.pointerUp(grid());
-      fireEvent.pointerDown(notesEls()[2]!, { button: 0, shiftKey: true, ...at(8, 67) });
-      fireEvent.pointerUp(grid());
-      fireEvent.keyDown(document.body, { key: 'Delete' });
-      expect(notes().map((n) => n.pitch)).toEqual([64]);
-    });
-
     it('the velocity slider sets every selected note', () => {
       drawThree();
       fireEvent.pointerDown(notesEls()[0]!, { button: 0, shiftKey: true, ...at(0, 60) });
@@ -275,6 +259,94 @@ describe('PianoRoll', () => {
       fireEvent.pointerUp(grid());
       expect(notes()).toEqual([]);
     });
+  });
+});
+
+describe('tools', () => {
+  const pick = (name: string) => fireEvent.click(screen.getByRole('button', { name: `${name} tool` }));
+  const snap = (label: string) => {
+    const select = screen.getByLabelText<HTMLSelectElement>('Note snap');
+    fireEvent.change(select, { target: { value: [...select.options].find((o) => o.text === label)!.value } });
+  };
+  const swipe = (...points: { clientX: number; clientY: number }[]) => {
+    fireEvent.pointerDown(grid(), { button: 0, ...points[0]! });
+    for (const p of points.slice(1)) fireEvent.pointerMove(grid(), p);
+    fireEvent.pointerUp(grid(), points.at(-1)!);
+  };
+  const spots = () => notes().map((n) => [n.pitch, n.start, n.duration]);
+
+  it('Select draws a box around notes, and Shift adds to what is selected', () => {
+    draw(0, 60);
+    draw(4, 64);
+    draw(12, 60);
+    pick('Select');
+    swipe(at(6, 58), at(0, 65));
+    expect(screen.getByText('2 notes selected')).toBeTruthy();
+    fireEvent.pointerDown(grid(), { button: 0, shiftKey: true, ...at(11, 62) });
+    fireEvent.pointerMove(grid(), at(13, 59));
+    screen.getByTestId('note-selection-box');
+    fireEvent.pointerUp(grid());
+    expect(screen.getByText('3 notes selected')).toBeTruthy();
+    expect(screen.queryByTestId('note-selection-box')).toBeNull();
+    swipe(at(20, 50)); // a click on nothing
+    expect(document.querySelector('[data-selected]')).toBeNull();
+    expect(notes()).toHaveLength(3);
+  });
+
+  it('Paint repeats notes along the way, however fast', () => {
+    pick('Paint');
+    swipe(at(2, 60), at(9, 60));
+    expect(spots()).toEqual([[60, 2, 2], [60, 4, 2], [60, 6, 2], [60, 8, 2]]);
+    swipe(at(9, 60), at(2, 60));
+    expect(notes()).toHaveLength(4);
+  });
+
+  it('Slice cuts every note between press and release', () => {
+    draw(0, 60, 7);
+    draw(0, 64, 7);
+    draw(0, 70, 7);
+    pick('Slice');
+    swipe(at(3, 64), at(3, 60));
+    expect(spots()).toEqual([[60, 0, 3], [60, 3, 5], [64, 0, 3], [64, 3, 5], [70, 0, 8]]);
+  });
+
+  it('Delete and Mute act on everything they touch', () => {
+    for (const step of [0, 4, 8]) draw(step, 60);
+    pick('Mute');
+    swipe(at(0, 60), at(5, 60));
+    expect(notes().map((n) => n.muted ?? false)).toEqual([true, true, false]);
+    swipe(at(4, 60), at(9, 60)); // the first one decides
+    expect(notes().map((n) => n.muted ?? false)).toEqual([true, false, false]);
+    pick('Delete');
+    swipe(at(0, 60), at(5, 60));
+    expect(spots()).toEqual([[60, 8, 2]]);
+  });
+
+  it('draws, moves and quantizes on the chosen grid', () => {
+    snap('1/8 triplet');
+    draw(1.5, 60, 3.5);
+    expect(notes()[0]!.start).toBeCloseTo(4 / 3, 6);
+    expect(notes()[0]!.duration).toBeCloseTo(8 / 3, 6);
+    snap('1/4');
+    // Moving keeps it off the beat; Quantize puts it on.
+    fireEvent.pointerDown(grid(), { button: 0, ...at(1.5, 60) });
+    fireEvent.pointerMove(grid(), at(5.5, 60));
+    fireEvent.pointerUp(grid());
+    expect(notes()[0]!.start).toBeCloseTo(4 + 4 / 3, 6);
+    fireEvent.click(screen.getByRole('button', { name: 'Quantize' }));
+    expect(notes()[0]!.start).toBe(4);
+  });
+
+  it('changes the velocity of all selected notes together', () => {
+    draw(0, 60);
+    draw(4, 60);
+    fireEvent.change(screen.getByRole('slider', { name: 'Selected note velocity' }), { target: { value: '60' } });
+    pick('Select');
+    swipe(at(6, 58), at(0, 62));
+    const down = (y: number) => ({ clientX: 10, clientY: y });
+    fireEvent.pointerDown(lane(), { button: 0, ...down(VELOCITY_LANE_HEIGHT / 2) }); // 100 to 64
+    fireEvent.pointerUp(lane());
+    expect(notes().map((n) => n.velocity)).toEqual([64, 24]);
   });
 });
 

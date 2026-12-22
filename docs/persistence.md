@@ -71,6 +71,10 @@ Version 2 (instruments) replaced version 1, where one `melodyVolume` applied to
 every melody. Version 1 projects are upgraded on load. An older version of the
 app can't read a version 2 project.
 
+Version 3 (editing tools) added clip offsets, muted clips and notes, and notes
+between the sixteenths. All are left out when not used, so version 2 projects
+need no changes on load.
+
 Each pattern is stored once. On load, the open patterns are shared by reference
 with the editors, which `projectReducer` relies on.
 

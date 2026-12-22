@@ -57,10 +57,71 @@ describe('arrangementReducer', () => {
 
   it('resizes up to the next clip and down to one step', () => {
     const state = withClips(clip('a', 0), clip('b', 32));
-    const length = (n: number) => apply(state, { type: 'resizeClip', id: 'a', length: n }).clips[0]!.length;
+    const length = (n: number) => apply(state, { type: 'resizeClips', origins: [state.clips[0]!], edge: 'end', delta: n - 16 }).clips[0]!.length;
     expect(length(24)).toBe(24);
     expect(length(100)).toBe(32);
     expect(length(-4)).toBe(1);
+  });
+
+  it('moves the start of a clip without moving its music', () => {
+    const state = withClips(clip('a', 0), clip('b', 32, 32));
+    const start = (delta: number) => apply(state, { type: 'resizeClips', origins: [state.clips[1]!], edge: 'start', delta }).clips[1]!;
+    expect(start(8)).toEqual({ ...clip('b', 40, 24), offset: 8 });
+    expect(start(-100)).toEqual({ ...clip('b', 16, 48), offset: -16 }); // up to a
+    expect(start(100)).toMatchObject({ start: 63, length: 1 });
+    // Back where it was, it is the same clip again.
+    const there = apply(state, { type: 'resizeClips', origins: [state.clips[1]!], edge: 'start', delta: 8 });
+    expect(apply(there, { type: 'resizeClips', origins: [state.clips[1]!], edge: 'start', delta: 0 }).clips[1]).toEqual(state.clips[1]);
+  });
+
+  it('resizes a group by the same amount, as far as all of them can', () => {
+    const state = withClips(clip('a', 0), clip('b', 20), clip('m', 0, 32, 'melody'));
+    const lengths = (delta: number) => apply(state, { type: 'resizeClips', origins: state.clips, edge: 'end', delta }).clips.map((c) => c.length);
+    expect(lengths(2)).toEqual([18, 18, 34]);
+    expect(lengths(50)).toEqual([20, 20, 36]);
+    expect(lengths(-50)).toEqual([1, 1, 17]);
+  });
+
+  it('slips the music inside clips', () => {
+    const state = withClips(clip('a', 0));
+    const slip = (delta: number) => apply(state, { type: 'slipClips', origins: state.clips, delta }).clips[0]!;
+    expect(slip(3)).toEqual({ ...clip('a', 0), offset: -3 }); // later in the clip
+    expect(slip(-1 / 3).offset).toBeCloseTo(1 / 3);
+    expect(apply(state, { type: 'slipClips', origins: state.clips, delta: 0 })).toBe(state);
+  });
+
+  it('slices clips so that nothing sounds different', () => {
+    const state = withClips({ ...clip('a', 8, 24), offset: 2 }, clip('m', 0, 32, 'melody'), clip('b', 40));
+    const cuts = ['a', 'm', 'b'].map((id) => ({ id, newId: `${id}2` }));
+    const next = apply(state, { type: 'sliceClips', cuts, at: 16 });
+    expect(next.clips).toEqual([
+      { ...clip('a', 8, 8), offset: 2 },
+      { ...clip('a2', 16, 16), offset: 10 },
+      clip('m', 0, 16, 'melody'),
+      { ...clip('m2', 16, 16, 'melody'), offset: 16 },
+      clip('b', 40),
+    ]);
+    expect(apply(state, { type: 'sliceClips', cuts, at: 40 })).toBe(state); // at an edge there is nothing to cut
+  });
+
+  it('mutes and unmutes clips', () => {
+    const state = withClips(clip('a', 0), clip('b', 16));
+    const muted = apply(state, { type: 'setClipsMuted', ids: ['a'], muted: true });
+    expect(muted.clips.map((c) => c.muted)).toEqual([true, undefined]);
+    expect(apply(muted, { type: 'setClipsMuted', ids: ['a'], muted: true })).toBe(muted);
+    expect(apply(muted, { type: 'setClipsMuted', ids: ['a', 'b'], muted: false }).clips).toEqual(state.clips);
+  });
+
+  it('draws a clip where it is wanted, as long as there is room for', () => {
+    const state = withClips(clip('a', 24));
+    expect(apply(state, { type: 'drawClip', clip: clip('b', 16) }).clips[1]).toEqual(clip('b', 16, 8));
+    expect(apply(state, { type: 'drawClip', clip: clip('b', 30) })).toBe(state);
+  });
+
+  it('paints only where whole clips fit', () => {
+    const state = withClips(clip('a', 24));
+    const clips = [0, 16, 32, 48].map((start) => clip(`p${start}`, start));
+    expect(starts(apply(state, { type: 'paintClips', clips }))).toEqual({ a: 24, p0: 0, p48: 48 });
   });
 
   it('duplicates right after the original, sharing the pattern, and selects the copy', () => {

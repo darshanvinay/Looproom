@@ -18,12 +18,12 @@ export function buildSong(
       const drums: SongClip<Pattern>[] = [];
       const melody: MelodySongClip[] = [];
       const recordings: AudioSongClip[] = [];
-      for (const { id: clipId, trackId, patternId, start, length } of clips) {
+      for (const { id: clipId, trackId, patternId, start, length, offset, muted } of clips) {
         const pattern = byId.get(patternId);
-        if (trackId !== id || !pattern || trackSourceOf(pattern) !== source) continue;
-        if (pattern.source === 'drums') drums.push({ start, length, content: pattern.content });
-        else if (pattern.source === 'audio') recordings.push({ id: clipId, start, length, sample: pattern.content.sample });
-        else melody.push({ start, length, content: pattern.content, instrument: pattern.instrument });
+        if (muted || trackId !== id || !pattern || trackSourceOf(pattern) !== source) continue;
+        if (pattern.source === 'drums') drums.push({ start, length, offset, content: pattern.content });
+        else if (pattern.source === 'audio') recordings.push({ id: clipId, start, length, offset, sample: pattern.content.sample });
+        else melody.push({ start, length, offset, content: pattern.content, instrument: pattern.instrument });
       }
       return source === 'drums' ? { ...mix, source, clips: drums } : { ...mix, source, clips: melody, recordings };
     }),

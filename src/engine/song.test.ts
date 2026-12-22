@@ -56,6 +56,26 @@ describe('song', () => {
     expect(songEventsAtStep(song(melody([0, 8])), 2, 4).notes[0]!.duration).toBe(2);
   });
 
+  it('begins a clip partway into its pattern, in either direction', () => {
+    const at = (offset: number, position: number) =>
+      songEventsAtStep(song({ ...mix, id: 'd', source: 'drums', clips: [{ start: 10, length: 8, offset, content: beat }] }), position).hits.includes('kick');
+    expect([10, 11, 12, 13].map((p) => at(1, p))).toEqual([false, false, false, true]);
+    expect([10, 11, 12, 13].map((p) => at(-1, p))).toEqual([false, true, false, false]);
+    expect(at(-401, 11)).toBe(true);
+  });
+
+  it('plays the same after a clip is sliced', () => {
+    const hits = (s: Song) => Array.from({ length: 10 }, (_, p) => songEventsAtStep(s, p).hits);
+    const track = (clips: { start: number; length: number; offset?: number }[]): Song =>
+      song({ ...mix, id: 'd', source: 'drums', clips: clips.map((c) => ({ ...c, content: beat })) });
+    expect(hits(track([{ start: 0, length: 3 }, { start: 3, length: 7, offset: 3 }]))).toEqual(hits(track([{ start: 0, length: 10 }])));
+  });
+
+  it('leaves out muted notes', () => {
+    const content: MelodyClip = { length: 8, notes: tune.notes.map((n) => ({ ...n, muted: true })) };
+    expect(songEventsAtStep(song({ ...mix, id: 'm', source: 'melody', clips: [{ start: 0, length: 8, content, instrument }] }), 2).notes).toEqual([]);
+  });
+
   it('applies mute, then solo, then volume', () => {
     const a = { ...mix };
     const b = { ...mix, soloed: true, volume: 0.5 };

@@ -21,6 +21,8 @@ export interface SongClip<Content> {
   start: number;
   /** Length in steps. Longer than the pattern repeats it; shorter cuts it off. */
   length: number;
+  /** Step of the pattern the clip begins at. Any whole number: patterns repeat both ways. */
+  offset?: number;
   content: Content;
 }
 
@@ -36,11 +38,13 @@ export interface MelodySongClip extends SongClip<MelodyClip> {
   instrument: InstrumentConfig;
 }
 
-/** A recording on the timeline. It plays from its beginning, once, and is cut at the end of the clip. */
+/** A recording on the timeline. It plays once, and is cut at the end of the clip. */
 export interface AudioSongClip {
   id: string;
   start: number;
   length: number;
+  /** Where in the recording the clip begins, in steps. Below 0, the clip begins with silence. */
+  offset?: number;
   /** Any address SampleLibrary can load. */
   sample: string;
 }
@@ -115,13 +119,13 @@ export function songEventsAtStep(song: Song, position: number, limit = Infinity)
   for (const track of song.tracks) {
     if (track.source === 'drums') {
       for (const clip of track.clips) {
-        if (covers(clip, position)) events.hits.push(...instrumentsAtStep(clip.content, position - clip.start));
+        if (covers(clip, position)) events.hits.push(...instrumentsAtStep(clip.content, patternStep(clip, position)));
       }
     } else {
       for (const clip of track.clips) {
         if (!covers(clip, position)) continue;
         const end = Math.min(clip.start + clip.length, limit);
-        for (const { note, offset } of notesAtStep(clip.content, position - clip.start)) {
+        for (const { note, offset } of notesAtStep(clip.content, patternStep(clip, position))) {
           const duration = Math.min(note.duration, end - position - offset);
           if (duration > 0) events.notes.push({ trackId: track.id, instrumentId: clip.instrument.id, note, offset, duration });
         }
@@ -129,6 +133,12 @@ export function songEventsAtStep(song: Song, position: number, limit = Infinity)
     }
   }
   return events;
+}
+
+/** The step of its pattern a clip plays at `position`. */
+function patternStep({ start, offset = 0, content }: SongClip<{ length: number }>, position: number): number {
+  const step = (position - start + offset) % content.length;
+  return step < 0 ? step + content.length : step;
 }
 
 export function covers(clip: { start: number; length: number }, position: number): boolean {

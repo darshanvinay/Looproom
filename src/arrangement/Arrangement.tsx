@@ -1,32 +1,39 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type DragEvent } from 'react';
-import { effectiveGain } from '../engine';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { effectiveGain, type TrackSource } from '../engine';
 import { STEPS_PER_BAR } from '../pianoRoll/pianoRollState';
-import { lengthInSteps, trackSourceOf, type ProjectAction, type ProjectState } from '../project/projectState';
+import type { ProjectDispatch } from '../history/useProjectHistory';
+import { lengthInSteps, trackSourceOf, type ProjectState } from '../project/projectState';
 import type { SoundDropStatus, SoundTarget } from '../project/useSoundDrop';
 import { isSoundDrag } from '../sounds/sound';
 import { isFileDrag, pointerX } from '../ui/pointer';
 import { FLAT } from '../ui/styles';
+import { PLAYLIST_TOOLS, ToolPicker, type ToolId } from '../ui/tools';
 import { MAX_TRACKS, SNAP_OPTIONS, canRemoveTrack, newClipId, newTrackId, type ArrangementAction, type ArrangementTrack } from './arrangementState';
 import { HEADER_WIDTH, RULER_HEIGHT, snapFloor, timelineBars, zoomStep } from './geometry';
 import { TimelineRuler } from './TimelineRuler';
 import { TrackHeader } from './TrackHeader';
 import type { LoadPeaks } from './RecordingPreview';
 import { NewTrackRow } from './NewTrackRow';
-import { TrackLane, type NewTrackDrop } from './TrackLane';
-import { useClipCommands } from './useClipCommands';
+import { ToolOverlayView } from './ToolOverlayView';
+import { TrackLane } from './TrackLane';
+import { useTimelineTools } from './useTimelineTools';
 import { useArrangementPlayhead, type ArrangementEngine } from './useArrangementEngine';
 
 interface ArrangementProps {
   engine: ArrangementEngine;
   project: ProjectState;
-  dispatch: Dispatch<ProjectAction>;
+  dispatch: ProjectDispatch;
   /** Whether the engine is set to play the song, rather than the open pattern. */
   songMode: boolean;
+  tool: ToolId;
+  onToolChange: (tool: ToolId) => void;
+  /** The pattern Pencil, Paint and double-click put on each kind of track. */
+  brushIds: Readonly<Record<TrackSource, string>>;
+  /** Escape was pressed during a drag, so nothing more is shown of it. */
+  dragCancelled: boolean;
   onSeek: (step: number) => void;
   /** Show a pattern in its editor. */
   onOpenPattern: (patternId: string) => void;
-  /** False while the user is working in another window, so Delete doesn't remove clips here too. */
-  keysActive: boolean;
   onDropSound: (target: SoundTarget, data: DataTransfer) => void;
   /** Something that can be dropped here is being dragged. */
   soundDragged: boolean;
@@ -41,22 +48,24 @@ export function Arrangement({
   project,
   dispatch: dispatchProject,
   songMode,
+  tool,
+  onToolChange,
+  brushIds,
+  dragCancelled,
   onSeek,
   onOpenPattern,
-  keysActive,
   onDropSound,
   soundDragged,
   soundStatus,
   loadPeaks,
 }: ArrangementProps) {
-  const { arrangement: state, patterns, openPatternIds } = project;
+  const { arrangement: state, patterns } = project;
   const { bpm } = project.sequencer;
-  const { tracks, clips, selectedIds, loop, cursor, snap, barWidth } = state;
+  const { tracks, clips, loop, cursor, snap, barWidth } = state;
   const dispatch = useCallback(
     (action: ArrangementAction) => dispatchProject({ type: 'arrangement', action }),
     [dispatchProject],
   );
-  const commands = useClipCommands(state, dispatch);
 
   const scroller = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLDivElement>(null);
@@ -80,21 +89,36 @@ export function Arrangement({
     });
   };
 
-  const [newTrackDrop, setNewTrackDrop] = useState<NewTrackDrop | null>(null);
-  const addTrack = () => {
-    const id = newTrackId();
-    dispatch({ type: 'addTrack', id });
-    return id;
-  };
+  const addTrack = () => dispatch({ type: 'addTrack', id: newTrackId() });
   /** The melody plays from `start` on a track of its own. */
   const dropOnNewTrack = (patternId: string, start: number) => {
     const pattern = patternsById.get(patternId);
     if (!pattern || trackSourceOf(pattern) !== 'melody' || tracks.length >= MAX_TRACKS) return;
-    dispatch({
-      type: 'addClip',
-      clip: { id: newClipId(), trackId: addTrack(), patternId, start, length: lengthInSteps(pattern, bpm) },
-    });
+    const trackId = newTrackId();
+    const clip = { id: newClipId(), trackId, patternId, start, length: lengthInSteps(pattern, bpm) };
+    dispatchProject([
+      { type: 'arrangement', action: { type: 'addTrack', id: trackId } },
+      { type: 'arrangement', action: { type: 'addClip', clip } },
+    ], 'add clip');
   };
+
+  const tools = useTimelineTools({
+    tool,
+    state,
+    patterns: patternsById,
+    stepWidth,
+    dispatch,
+    brush: (source) => {
+      const pattern = patternsById.get(brushIds[source]);
+      return pattern ? { patternId: pattern.id, length: lengthInSteps(pattern, bpm) } : null;
+    },
+    onOpenPattern,
+    onMoveToNewTrack: (origins, delta, rows) =>
+      dispatchProject([
+        { type: 'arrangement', action: { type: 'addTrack', id: newTrackId() } },
+        { type: 'arrangement', action: { type: 'moveClips', origins, delta, rows } },
+      ], 'move clips'),
+  });
 
   // A sound held anywhere a track doesn't take it would go on a new track, so no part of the playlist ignores it.
   const [newTrackSound, setNewTrackSound] = useState<number | null>(null);
@@ -117,24 +141,6 @@ export function Arrangement({
     e.preventDefault();
     onDropSound({ kind: 'space', trackId: null, start }, e.dataTransfer);
   };
-
-  useEffect(() => {
-    if (!keysActive) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (selectedIds.length === 0 || (e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
-      const rows = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
-      const nudge = e.key === 'ArrowLeft' ? -snap : e.key === 'ArrowRight' ? snap : 0;
-      if (e.key === 'Delete' || e.key === 'Backspace') commands.remove();
-      else if (e.key === 'Escape') dispatch({ type: 'select', id: null });
-      else if (e.key.toLowerCase() === 'd' && (e.metaKey || e.ctrlKey)) commands.duplicate();
-      else if ((nudge !== 0 || rows !== 0) && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        dispatch({ type: 'moveClips', origins: clips.filter((c) => selectedIds.includes(c.id)), delta: nudge, rows });
-      } else return;
-      e.preventDefault();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  });
 
   // ── Zoom ───────────────────────────────────────────────────────────
 
@@ -174,6 +180,7 @@ export function Arrangement({
       )}
       <div className="flex h-8 shrink-0 items-center gap-3 bg-bar px-2.5" role="toolbar" aria-label="Playlist tools">
         <h2 className="mr-1 font-semibold">Playlist</h2>
+        <ToolPicker label="Playlist tool" tools={PLAYLIST_TOOLS} value={tool} onChange={onToolChange} />
         <label className="flex items-center gap-1.5">
           <span className="text-quiet">Snap</span>
           <select
@@ -279,14 +286,10 @@ export function Arrangement({
                 audible={effectiveGain({ ...track, volume: 1 }, tracks) > 0}
                 stepWidth={stepWidth}
                 width={width}
-                dispatch={dispatch}
-                onAddClip={(t, start) => addClip(t, openPatternIds[t.source], start)}
-                onNewTrackHover={setNewTrackDrop}
-                onMoveToNewTrack={(origins, delta, rows) => {
-                  addTrack();
-                  dispatch({ type: 'moveClips', origins, delta, rows });
-                }}
-                onOpenPattern={onOpenPattern}
+                tool={tool}
+                handlers={tools.handlers}
+                onAddClip={(t, start) => addClip(t, brushIds[t.source], start)}
+                onOpenClip={tools.open}
                 onDropPattern={addClip}
                 onDropSound={onDropSound}
                 bpm={bpm}
@@ -297,7 +300,7 @@ export function Arrangement({
 
           {tracks.length < MAX_TRACKS && (
             <NewTrackRow
-              drop={newTrackDrop}
+              drop={dragCancelled ? null : tools.newTrackDrop}
               snap={snap}
               stepWidth={stepWidth}
               width={width}
@@ -312,6 +315,8 @@ export function Arrangement({
               Drag a pattern or a sound here from the browser, or double-click a track to place its pattern.
             </p>
           )}
+
+          {tools.overlay && !dragCancelled && <ToolOverlayView overlay={tools.overlay} stepWidth={stepWidth} />}
 
           <div
             ref={line}
