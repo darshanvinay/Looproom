@@ -23,7 +23,7 @@ interface TrackLaneProps {
   /** What the pointer does here, see useTimelineTools. */
   handlers: ReturnType<typeof useTimelineTools>['handlers'];
   onAddClip: (track: ArrangementTrack, start: number) => void;
-  /** Enter on a focused clip. */
+  /** A double-click on a clip, or Enter on a focused one. */
   onOpenClip: (clip: ArrangementClip) => void;
   /** A pattern was dropped here from the browser. */
   onDropPattern: (track: ArrangementTrack, patternId: string, start: number) => void;
@@ -59,8 +59,12 @@ export function TrackLane({
   };
 
   const onDoubleClick = (e: MouseEvent<HTMLDivElement>) => {
+    // The other tools act on each click by itself.
+    if (tool !== 'select' || e.shiftKey) return;
     const x = pointerX(e);
-    if (tool === 'select' && !clipAtX(x)) onAddClip(track, snapFloor(x / stepWidth, snap));
+    const clip = clipAtX(x);
+    if (clip) onOpenClip(clip);
+    else onAddClip(track, snapFloor(x / stepWidth, snap));
   };
 
   const [soundOver, setSoundOver] = useState<SoundTarget | null>(null);
@@ -106,6 +110,7 @@ export function TrackLane({
   return (
     <div
       data-testid={`lane-${track.id}`}
+      data-playhead-space
       className={`relative touch-none border-b border-edge transition-opacity ${TOOLS[tool].cursor} ${audible ? '' : 'opacity-40'}`}
       style={{ width, height: TRACK_HEIGHT }}
       onPointerDown={(e) => handlers.onPointerDown(track, e)}

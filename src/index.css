@@ -55,3 +55,29 @@
   border-radius: 4px;
   background: linear-gradient(var(--color-accent), var(--color-accent)) center / 100% 2px no-repeat var(--color-raised-hi);
 }
+
+/* Always there to drag; macOS hides its own until something scrolls. Setting scrollbar-color would turn these rules off. */
+.scrollbars::-webkit-scrollbar {
+  width: 14px;
+  height: 14px;
+}
+.scrollbars::-webkit-scrollbar-track,
+.scrollbars::-webkit-scrollbar-corner {
+  background: var(--color-lcd);
+}
+.scrollbars::-webkit-scrollbar-thumb {
+  min-width: 40px;
+  min-height: 40px;
+  border: 3px solid var(--color-lcd);
+  border-radius: 7px;
+  background: var(--color-raised-hi);
+}
+.scrollbars::-webkit-scrollbar-thumb:hover {
+  background: var(--color-quiet);
+}
+
+/* The playhead's line can be dragged from here. */
+[data-on-playhead],
+[data-on-playhead] [data-playhead-space] {
+  cursor: ew-resize;
+}

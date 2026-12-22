@@ -64,7 +64,7 @@ interface Options {
   dispatch: Dispatch<ArrangementAction>;
   /** What Pencil and Paint put on a track of this kind, and how long it is. */
   brush: (source: TrackSource) => { patternId: string; length: number } | null;
-  /** A clip was clicked, not dragged. */
+  /** A clip was opened: show its pattern. */
   onOpenPattern: (patternId: string) => void;
   /** Clips were dropped below the last track. */
   onMoveToNewTrack: (origins: readonly ArrangementClip[], delta: number, rows: number) => void;
@@ -305,7 +305,8 @@ export function useTimelineTools(options: Options) {
         .map((c) => ({ id: c.id, newId: newClipId() }));
       if (cuts.length > 0) dispatch({ type: 'sliceClips', cuts, at: d.step });
     } else if (d.kind === 'move') {
-      if (!d.moved && tool === 'select') open(d.grabbed);
+      // A click picks one clip out of a selected group.
+      if (!d.moved && tool === 'select') dispatch({ type: 'select', id: d.grabbed.id });
       if (!d.newTrack) return;
       const sameKind = tracks.filter((t) => t.source === tracks[d.row]!.source);
       onMoveToNewTrack(d.origins, d.newTrack.start - d.grabbed.start, sameKind.length - sameKind.indexOf(tracks[d.row]!));

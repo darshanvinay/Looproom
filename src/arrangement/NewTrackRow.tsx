@@ -47,6 +47,7 @@ export function NewTrackRow({ drop, snap, stepWidth, width, onAddTrack, onDropPa
       </div>
       <div
         data-testid="new-track-lane"
+        data-playhead-space
         className={`relative ${drop ? 'bg-melody/10' : ''}`}
         style={{ width }}
         onDragOver={onDragOver}

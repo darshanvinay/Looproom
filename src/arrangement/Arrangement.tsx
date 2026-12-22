@@ -17,6 +17,8 @@ import { NewTrackRow } from './NewTrackRow';
 import { ToolOverlayView } from './ToolOverlayView';
 import { TrackLane } from './TrackLane';
 import { useTimelineTools } from './useTimelineTools';
+import { usePlayheadDrag } from './usePlayheadDrag';
+import { useWheelScroll } from './useWheelScroll';
 import { useArrangementPlayhead, type ArrangementEngine } from './useArrangementEngine';
 
 interface ArrangementProps {
@@ -70,6 +72,9 @@ export function Arrangement({
   const scroller = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLDivElement>(null);
   const marker = useRef<HTMLDivElement>(null);
+  const ruler = useRef<HTMLDivElement>(null);
+  const held = useRef<number | null>(null);
+  const shown = useRef(cursor);
 
   const stepWidth = barWidth / STEPS_PER_BAR;
   const bars = timelineBars(state);
@@ -77,7 +82,22 @@ export function Arrangement({
   const audible = useMemo(() => heardChannels({ channels: mixer.channels, sends: mixer.sends }), [mixer.channels, mixer.sends]);
   const patternsById = useMemo(() => new Map(patterns.map((p) => [p.id, p])), [patterns]);
 
-  useArrangementPlayhead(engine, cursor, stepWidth, songMode, { scroller, line, marker });
+  useArrangementPlayhead(engine, cursor, stepWidth, songMode, { scroller, line, marker, held, shown });
+  useWheelScroll(scroller, ruler);
+  const playhead = usePlayheadDrag({
+    engine,
+    songMode,
+    snap,
+    stepWidth,
+    bars,
+    cancelled: dragCancelled,
+    lineGrabbable: tool === 'select',
+    scroller,
+    ruler,
+    shown,
+    held,
+    onSeek,
+  });
 
   // ── Editing ────────────────────────────────────────────────────────
 
@@ -236,9 +256,9 @@ export function Arrangement({
         onDragLeave={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setNewTrackSound(null);
         }}
-        className="relative min-h-0 flex-1 overflow-auto overscroll-x-contain bg-grid"
+        className="relative scrollbars min-h-0 flex-1 overflow-auto select-none overscroll-x-contain bg-grid"
       >
-        <div className="relative min-h-full" style={{ width: HEADER_WIDTH + width }}>
+        <div className="relative min-h-full" style={{ width: HEADER_WIDTH + width }} {...playhead.handlers}>
           <div className="sticky top-0 z-30 flex bg-lcd" style={{ height: RULER_HEIGHT }}>
             <div
               className="sticky left-0 z-10 shrink-0 border-r-2 border-b border-edge bg-lcd"
@@ -248,9 +268,10 @@ export function Arrangement({
               state={state}
               bars={bars}
               stepWidth={stepWidth}
+              ruler={ruler}
               marker={marker}
               dispatch={dispatch}
-              onSeek={onSeek}
+              onPlayheadDown={playhead.onRulerDown}
             />
           </div>
 

@@ -13,13 +13,15 @@ tools with their names, icons and letters (the ones FL Studio uses).
 
 | Tool | Playlist | Piano roll |
 | --- | --- | --- |
-| Select (E) | Move, resize at either edge, drag a box, click to open | Move, resize, drag a box |
+| Select (E) | Move, resize at either edge, drag a box, double-click to open | Move, resize, drag a box |
 | Pencil (P) | Draw the current pattern; also moves and resizes | The same with notes |
 | Paint (B) | Repeat the current pattern along the way | Repeat notes of the last length |
 | Slice (C) | Cut at the grid; drag up or down to cut several | The same |
 | Delete (D), Mute (T) | Everything the pointer touches | The same |
 | Slip (S) | Move the music inside a clip | |
 
+- **One click on a clip only selects it.** A double-click opens it: melodies in the
+  piano roll, beats in the channel rack. On empty space it adds a clip.
 - **Escape** cancels a drag, else goes back to Select, else deselects.
 - **Pencil and Paint use the current pattern**, or on melody tracks the recording
   picked last, until a melody is opened.

@@ -10,6 +10,10 @@ interface PlayheadElements {
   scroller: RefObject<HTMLElement | null>;
   line: RefObject<HTMLElement | null>;
   marker: RefObject<HTMLElement | null>;
+  /** Where the user is holding the playhead, if they drag it while the song plays. */
+  held: RefObject<number | null>;
+  /** Set to the step the playhead is drawn at. */
+  shown: RefObject<number>;
 }
 
 /**
@@ -26,7 +30,7 @@ export function useArrangementPlayhead(
   cursor: number,
   stepWidth: number,
   songMode: boolean,
-  { scroller, line, marker }: PlayheadElements,
+  { scroller, line, marker, held, shown }: PlayheadElements,
 ): void {
   const latest = useRef({ cursor, stepWidth, songMode });
   latest.current = { cursor, stepWidth, songMode };
@@ -39,12 +43,15 @@ export function useArrangementPlayhead(
     const draw = () => {
       // In pattern mode the engine counts through the pattern, not the timeline.
       const position = latest.current.songMode ? engine.playheadPosition : null;
-      const step = position ?? latest.current.cursor;
+      const step = held.current ?? position ?? latest.current.cursor;
+      shown.current = step;
       const x = step * latest.current.stepWidth;
       if (line.current) line.current.style.transform = `translateX(${x}px)`;
       if (marker.current) marker.current.style.transform = `translateX(${x}px)`;
       const view = scroller.current;
-      if (view && position !== null) {
+      // Not over the space beside the timeline, under the track names.
+      if (line.current) line.current.style.visibility = view && x < view.scrollLeft ? 'hidden' : '';
+      if (view && position !== null && held.current === null) {
         const width = view.clientWidth - HEADER_WIDTH;
         const visible = x >= view.scrollLeft && x < view.scrollLeft + width;
         const userScrolled = view.scrollLeft !== lastScroll;
@@ -59,7 +66,7 @@ export function useArrangementPlayhead(
     };
     draw();
     return () => cancelAnimationFrame(frame);
-  }, [engine, scroller, line, marker]);
+  }, [engine, scroller, line, marker, held, shown]);
 }
 
 /** Tell the view when the song reaches its end and the engine stops by itself. */

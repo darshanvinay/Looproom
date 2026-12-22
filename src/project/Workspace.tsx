@@ -53,14 +53,17 @@ const AUTOSAVE_LABELS: Record<AutosaveStatus, string> = {
 
 /** One line at the bottom of the screen about what the open window does. */
 const HINTS: Record<EditorId | 'playlist', string> = {
-  playlist: 'Click a clip to open it. Drag it to move it, or below the last track to play it at the same time. Drag sounds here from the browser or Finder.',
+  playlist: 'Double-click a clip to open it. Drag it to move it, or below the last track to play it at the same time. Drag sounds here from the browser or Finder.',
   pianoRoll: 'Click to draw a note, right-click to delete it. Drag a sound or an audio file here to play the melody with it.',
   channelRack: 'Click a step to turn it on or off. Click a name to hear that sound.',
   mixer: 'Click a channel to see its effects and what plays through it. Double-click its name to rename it, or a fader or knob to reset it.',
 };
 
 /** Mouse gestures, listed in Help with the shortcuts. */
-const MOUSE_TIPS = [['Shift-click', 'Select several clips or notes']] as const;
+const MOUSE_TIPS = [
+  ['Double-click', 'Open a clip in its editor, or add one on empty space'],
+  ['Shift-click', 'Select several clips or notes'],
+] as const;
 
 const MAC = isMacPlatform();
 /** What the tool in use does, for the bottom of the screen. */

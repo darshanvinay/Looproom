@@ -68,6 +68,12 @@ scheduler step (counts up forever) ──advancePosition──► timeline posit
   held are re-timed (`NoteVoices.retime`) so they still end on their step.
 - **Playhead:** the engine records timeline positions in `PlayheadTracker`;
   the view reads `playheadPosition` each frame and keeps no time of its own.
+- **Dragging the playhead:** `usePlayheadDrag`, from the bar numbers, or with Select
+  from its line over empty space. It snaps to the grid. While the song plays, the
+  line follows the pointer and the song jumps once, on release.
+- **Scrolling:** the timeline shows at least 100 bars and always 32 after the last
+  clip. The scrollbar never hides. A plain mouse wheel scrolls sideways over the
+  ruler, and over the tracks when they all fit (`useWheelScroll`).
 
 `buildSong` resolves pattern ids to pattern objects, by reference, before the
 song goes to the engine.
@@ -118,6 +124,8 @@ src/arrangement/
   arrangementState.ts         Tracks, clips, loop reducer (pure)
   geometry.ts                 Layout, snapping and zoom math (pure)
   useArrangementEngine.ts     Playhead drawing, view following, position readout
+  usePlayheadDrag.ts          Moving the playhead with the pointer
+  useWheelScroll.ts           Mouse wheel along the timeline
   useClipCommands.ts          Duplicate, delete, move, loop selection
   RecordingPreview.tsx        Waveform in a clip
   SoundDropMarker.tsx         Where a dragged sound would start

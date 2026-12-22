@@ -13,14 +13,16 @@ interface TimelineRulerProps {
   state: ArrangementState;
   bars: number;
   stepWidth: number;
+  ruler: RefObject<HTMLDivElement | null>;
   /** Playhead marker, positioned by the playhead hook. */
   marker: RefObject<HTMLDivElement | null>;
   dispatch: Dispatch<ArrangementAction>;
-  onSeek: (step: number) => void;
+  /** The bar numbers were pressed: the playhead goes there and can be dragged on. */
+  onPlayheadDown: (e: PointerEvent<HTMLElement>) => void;
 }
 
-/** Loop lane on top (drag to set the loop range), bar numbers below (click to place the playhead). */
-export function TimelineRuler({ state, bars, stepWidth, marker, dispatch, onSeek }: TimelineRulerProps) {
+/** Loop lane on top (drag to set the loop range), bar numbers below (click or drag to move the playhead). */
+export function TimelineRuler({ state, bars, stepWidth, ruler, marker, dispatch, onPlayheadDown }: TimelineRulerProps) {
   const { loop, snap, barWidth } = state;
   const drag = useRef<Drag | null>(null);
   const setRange = (start: number, end: number) => dispatch({ type: 'setLoopRange', start, end });
@@ -74,7 +76,7 @@ export function TimelineRuler({ state, bars, stepWidth, marker, dispatch, onSeek
 
   const interval = barLabelInterval(barWidth);
   return (
-    <div className="relative border-b border-edge bg-lcd select-none" style={{ width: bars * barWidth, height: RULER_HEIGHT }}>
+    <div ref={ruler} className="relative border-b border-edge bg-lcd select-none" style={{ width: bars * barWidth, height: RULER_HEIGHT }}>
       <div
         data-testid="loop-lane"
         title="Drag to set the loop range. Click the range to turn it on or off."
@@ -100,12 +102,10 @@ export function TimelineRuler({ state, bars, stepWidth, marker, dispatch, onSeek
       </div>
       <div
         data-testid="bar-ruler"
-        title="Click to place the playhead"
-        className="relative cursor-pointer"
+        title="Click or drag to move the playhead"
+        className="relative cursor-pointer touch-none"
         style={{ height: RULER_HEIGHT - LOOP_LANE_HEIGHT - 1 }}
-        onPointerDown={(e) => {
-          if (e.button === 0) onSeek(Math.max(0, snapRound(pointerX(e) / stepWidth, snap)));
-        }}
+        onPointerDown={onPlayheadDown}
       >
         {Array.from({ length: Math.ceil(bars / interval) }, (_, i) => i * interval).map((bar) => (
           <span
