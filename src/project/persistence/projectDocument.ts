@@ -1,5 +1,7 @@
 import {
   INSTRUMENT_LIMITS,
+  MASTER_ID,
+  MAX_CHANNEL_VOLUME,
   MAX_BPM,
   MAX_VELOCITY,
   MIN_BPM,
@@ -22,6 +24,17 @@ import {
   type ArrangementState,
   type ArrangementTrack,
 } from '../../arrangement/arrangementState';
+import {
+  COLOR_NAMES,
+  MAX_CHANNELS,
+  MAX_NAME_LENGTH,
+  channelExists,
+  channelIdOf,
+  colorOf,
+  createChannel,
+  type MixerChannel,
+  type MixerState,
+} from '../../mixer/mixerState';
 import { HIGHEST_PITCH, LOWEST_PITCH, MIN_DURATION, createInitialPianoRoll, onGrid } from '../../pianoRoll/pianoRollState';
 import { INSTRUMENTS } from '../../sequencer/instruments';
 import { DEFAULT_VOLUME } from '../../sequencer/sequencerState';
@@ -37,7 +50,7 @@ import { trackSourceOf, type LibraryPattern, type ProjectState } from '../projec
  * derived from it on load. Selections aren't saved.
  */
 export const PROJECT_FORMAT = 'looproom-project';
-export const PROJECT_VERSION = 3;
+export const PROJECT_VERSION = 4;
 
 export interface ProjectDocument {
   format: typeof PROJECT_FORMAT;
@@ -48,6 +61,17 @@ export interface ProjectDocument {
   /** Imported sounds are referred to by `asset:` address. Their audio is not in here. */
   patterns: readonly LibraryPattern[];
   arrangement: Pick<ArrangementState, 'tracks' | 'clips' | 'loop'>;
+  /**
+   * The empty lists are places kept for effects and send channels, and must be
+   * empty: a project from a later version of the app is refused rather than
+   * opened without its effects, which the next autosave would then lose.
+   */
+  mixer: {
+    master: MixerState['master'] & { effects: readonly [] };
+    channels: readonly (MixerChannel & { effects: readonly []; sends: readonly [] })[];
+    sends: readonly [];
+    drumRoutes: MixerState['drumRoutes'];
+  };
   /** Where the user was. Not part of the music, so bad values here fall back to defaults. */
   view: Pick<ArrangementState, 'cursor' | 'snap' | 'barWidth'> & Pick<ProjectState, 'openPatternIds'>;
 }
@@ -56,6 +80,7 @@ export type ParseResult = { ok: true; project: ProjectState } | { ok: false; rea
 
 export function toDocument(project: ProjectState): ProjectDocument {
   const { tracks, clips, loop, cursor, snap, barWidth } = project.arrangement;
+  const { master, channels, drumRoutes } = project.mixer;
   return {
     format: PROJECT_FORMAT,
     version: PROJECT_VERSION,
@@ -63,6 +88,12 @@ export function toDocument(project: ProjectState): ProjectDocument {
     instrumentVolumes: project.sequencer.volumes,
     patterns: project.patterns,
     arrangement: { tracks, clips, loop },
+    mixer: {
+      master: { ...master, effects: [] },
+      channels: channels.map((c) => ({ ...c, effects: [], sends: [] })),
+      sends: [],
+      drumRoutes,
+    },
     view: { openPatternIds: project.openPatternIds, cursor, snap, barWidth },
   };
 }
@@ -144,6 +175,7 @@ function readDocument(data: unknown): ProjectState {
   if (doc.version === 1) doc = upgradeFromVersion1(doc);
   // Version 3 added what older projects simply don't have: clip offsets, mutes, and notes between the sixteenths.
   if (doc.version === 2) doc = { ...doc, version: 3 };
+  if (doc.version === 3) doc = upgradeFromVersion3(doc);
   if (doc.version !== PROJECT_VERSION) fail(`unsupported version ${String(doc.version)}`);
 
   const bpm = whole(doc.bpm, 'bpm', MIN_BPM, MAX_BPM);
@@ -156,12 +188,13 @@ function readDocument(data: unknown): ProjectState {
     ]),
   );
 
-  const patterns = list(doc.patterns, 'patterns').map((p, i) => readPattern(p, `patterns[${i}]`));
+  const mixer = readMixer(doc.mixer);
+  const patterns = list(doc.patterns, 'patterns').map((p, i) => readPattern(p, `patterns[${i}]`, mixer));
   uniqueIds(patterns, 'patterns');
   uniqueIds(patterns.flatMap((p) => (p.source === 'melody' ? [p.instrument] : [])), 'instruments');
 
   const saved = object(doc.arrangement, 'arrangement');
-  const tracks = readTracks(saved.tracks);
+  const tracks = readTracks(saved.tracks, mixer);
   const clips = readClips(saved.clips, tracks, patterns);
   const loop = readLoop(saved.loop);
 
@@ -189,7 +222,24 @@ function readDocument(data: unknown): ProjectState {
       snap: SNAP_OPTIONS.find((o) => o.steps === view.snap)?.steps ?? defaults.snap,
       barWidth: inRange(view.barWidth, ZOOM_LEVELS[0], ZOOM_LEVELS.at(-1)!, defaults.barWidth),
     },
+    mixer,
   };
+}
+
+/** Before version 4 volume and solo were the track's own. Now they are its channel's; mute stays on the track. */
+function upgradeFromVersion3(doc: Fields): Fields {
+  const arrangement = object(doc.arrangement, 'arrangement');
+  const channels: unknown[] = [];
+  const tracks = list(arrangement.tracks, 'tracks').map((value, i) => {
+    const path = `tracks[${i}]`;
+    const { volume, soloed, ...track } = object(value, path);
+    const channelId = channelIdOf(text(track.id, `${path}.id`));
+    const name = text(track.name, `${path}.name`).slice(0, MAX_NAME_LENGTH);
+    channels.push({ ...createChannel(channelId, name, colorOf(source(track.source, path))), volume, soloed, effects: [], sends: [] });
+    return { ...track, channelId };
+  });
+  const mixer = { master: { volume: 1, effects: [] }, channels, sends: [], drumRoutes: {} };
+  return { ...doc, version: 4, arrangement: { ...arrangement, tracks }, mixer };
 }
 
 /** In version 1 every melody played the same synth, at one volume for all of them. */
@@ -211,7 +261,52 @@ function inRange(value: unknown, min: number, max: number, fallback: number): nu
   return typeof value === 'number' && value >= min && value <= max ? value : fallback;
 }
 
-function readPattern(value: unknown, path: string): LibraryPattern {
+function empty(value: unknown, path: string): void {
+  if (list(value, path).length > 0) fail(`${path} needs a newer version of Looproom`);
+}
+
+function readMixer(value: unknown): MixerState {
+  const saved = object(value, 'mixer');
+  const master = object(saved.master, 'mixer.master');
+  empty(master.effects, 'mixer.master.effects');
+  empty(saved.sends, 'mixer.sends');
+  const channels = list(saved.channels, 'mixer.channels').map((item, i): MixerChannel => {
+    const path = `mixer.channels[${i}]`;
+    const channel = object(item, path);
+    empty(channel.effects, `${path}.effects`);
+    empty(channel.sends, `${path}.sends`);
+    const name = text(channel.name, `${path}.name`);
+    if (name.length > MAX_NAME_LENGTH) fail(`${path}.name is too long`);
+    return {
+      id: text(channel.id, `${path}.id`),
+      name,
+      color: COLOR_NAMES.find((c) => c === channel.color) ?? fail(`${path} has an unknown colour`),
+      volume: number(channel.volume, `${path}.volume`, 0, MAX_CHANNEL_VOLUME),
+      pan: number(channel.pan, `${path}.pan`, -1, 1),
+      muted: bool(channel.muted, `${path}.muted`),
+      soloed: bool(channel.soloed, `${path}.soloed`),
+    };
+  });
+  uniqueIds([{ id: MASTER_ID }, ...channels], 'mixer.channels');
+  if (channels.length > MAX_CHANNELS) fail('there are too many mixer channels');
+  const mixer: MixerState = {
+    master: { volume: number(master.volume, 'mixer.master.volume', 0, MAX_CHANNEL_VOLUME) },
+    channels,
+    drumRoutes: {},
+  };
+  const routes = object(saved.drumRoutes, 'mixer.drumRoutes');
+  const drumRoutes = Object.fromEntries(
+    INSTRUMENTS.flatMap(({ id }) => (routes[id] === undefined ? [] : [[id, readChannelId(routes[id], `mixer.drumRoutes.${id}`, mixer)]])),
+  );
+  return { ...mixer, drumRoutes };
+}
+
+function readChannelId(value: unknown, path: string, mixer: MixerState): string {
+  const id = text(value, path);
+  return channelExists(mixer, id) ? id : fail(`${path} is a missing channel`);
+}
+
+function readPattern(value: unknown, path: string, mixer: MixerState): LibraryPattern {
   const saved = object(value, path);
   const base = { id: text(saved.id, `${path}.id`), name: text(saved.name, `${path}.name`) };
   const content = object(saved.content, `${path}.content`);
@@ -226,6 +321,7 @@ function readPattern(value: unknown, path: string): LibraryPattern {
         source: 'melody',
         content: readMelody(content, path),
         instrument: readInstrument(saved.instrument, `${path}.instrument`),
+        ...(saved.channelId === undefined ? {} : { channelId: readChannelId(saved.channelId, `${path}.channelId`, mixer) }),
       };
 }
 
@@ -342,7 +438,7 @@ function readSampler(settings: Fields, path: string): SamplerSettings {
   };
 }
 
-function readTracks(value: unknown): ArrangementTrack[] {
+function readTracks(value: unknown, mixer: MixerState): ArrangementTrack[] {
   const tracks = list(value, 'tracks').map((item, i): ArrangementTrack => {
     const path = `tracks[${i}]`;
     const track = object(item, path);
@@ -351,12 +447,11 @@ function readTracks(value: unknown): ArrangementTrack[] {
       name: text(track.name, `${path}.name`),
       source: source(track.source, `${path}.source`),
       muted: bool(track.muted, `${path}.muted`),
-      soloed: bool(track.soloed, `${path}.soloed`),
-      volume: number(track.volume, `${path}.volume`, 0, 1),
+      channelId: readChannelId(track.channelId, `${path}.channelId`, mixer),
     };
   });
   uniqueIds(tracks, 'tracks');
-  // The drum instruments share one bus; each melody track has its own.
+  // The drum sounds exist once; each melody track has instruments of its own.
   if (tracks.filter((t) => t.source === 'drums').length !== 1) fail('there is not exactly one drum track');
   if (tracks.length < 2) fail('there is no melody track');
   if (tracks.length > MAX_TRACKS) fail('there are too many tracks');

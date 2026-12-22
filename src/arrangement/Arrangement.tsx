@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import { effectiveGain, type TrackSource } from '../engine';
+import { MASTER_ID, audibleChannels, type TrackSource } from '../engine';
 import { STEPS_PER_BAR } from '../pianoRoll/pianoRollState';
 import type { ProjectDispatch } from '../history/useProjectHistory';
 import { lengthInSteps, trackSourceOf, type ProjectState } from '../project/projectState';
@@ -59,7 +59,7 @@ export function Arrangement({
   soundStatus,
   loadPeaks,
 }: ArrangementProps) {
-  const { arrangement: state, patterns } = project;
+  const { arrangement: state, patterns, mixer } = project;
   const { bpm } = project.sequencer;
   const { tracks, clips, loop, cursor, snap, barWidth } = state;
   const dispatch = useCallback(
@@ -74,6 +74,7 @@ export function Arrangement({
   const stepWidth = barWidth / STEPS_PER_BAR;
   const bars = timelineBars(state);
   const width = bars * barWidth;
+  const audible = useMemo(() => audibleChannels(mixer.channels), [mixer.channels]);
   const patternsById = useMemo(() => new Map(patterns.map((p) => [p.id, p])), [patterns]);
 
   useArrangementPlayhead(engine, cursor, stepWidth, songMode, { scroller, line, marker });
@@ -276,14 +277,15 @@ export function Arrangement({
             <div key={track.id} className="flex">
               <TrackHeader
                 track={track}
-                onMixChange={(mix) => dispatch({ type: 'setTrackMix', trackId: track.id, mix })}
+                soloed={mixer.channels.some((c) => c.id === track.channelId && c.soloed)}
+                onMutedChange={(muted) => dispatch({ type: 'setTrackMuted', trackId: track.id, muted })}
                 onRemove={canRemoveTrack(state, track.id) ? () => dispatch({ type: 'removeTrack', id: track.id }) : undefined}
               />
               <TrackLane
                 track={track}
                 state={state}
                 patterns={patternsById}
-                audible={effectiveGain({ ...track, volume: 1 }, tracks) > 0}
+                audible={!track.muted && (track.channelId === MASTER_ID || audible.has(track.channelId))}
                 stepWidth={stepWidth}
                 width={width}
                 tool={tool}

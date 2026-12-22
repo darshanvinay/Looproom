@@ -25,7 +25,7 @@ envelope, note-off, tempo changes, stopping, and disconnecting nodes at the end.
 
 ```
 synth:    oscillators -> low-pass filter -> envelope ─┐
-sampler:  sample at a playback rate ─────-> envelope ─┴─► volume -> track bus
+sampler:  sample at a playback rate ─────-> envelope ─┴─► volume -> mixer channel
 ```
 
 ## Decisions

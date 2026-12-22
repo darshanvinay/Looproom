@@ -16,7 +16,7 @@ interface Playing {
 /**
  * Plays recordings placed on one track of the song.
  *
- *   AudioBufferSourceNode -> GainNode (fades) -> track bus
+ *   AudioBufferSourceNode -> GainNode (fades) -> SourceOutput
  *
  * Unlike a note, a recording can last minutes, so playback has to be able to
  * begin in the middle of one. On every step it is told which clips cover that

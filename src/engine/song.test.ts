@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { createInstrument } from '../sounds/sound';
 import type { MelodyClip } from './melody';
 import { stepsFromString } from './pattern';
-import { advancePosition, effectiveGain, songEventsAtStep, songLength, type Song, type SongTrack } from './song';
+import { advancePosition, songEventsAtStep, songLength, type Song, type SongTrack } from './song';
 
-const mix = { muted: false, soloed: false, volume: 0.8 };
+const mix = { muted: false };
 const beat = { length: 4, tracks: { kick: stepsFromString('x---'), hat: stepsFromString('x-x-') } };
 const tune: MelodyClip = { length: 8, notes: [{ id: 'a', pitch: 60, start: 2, duration: 6, velocity: 100 }] };
 const instrument = createInstrument('tune-synth');
@@ -74,15 +74,6 @@ describe('song', () => {
   it('leaves out muted notes', () => {
     const content: MelodyClip = { length: 8, notes: tune.notes.map((n) => ({ ...n, muted: true })) };
     expect(songEventsAtStep(song({ ...mix, id: 'm', source: 'melody', clips: [{ start: 0, length: 8, content, instrument }] }), 2).notes).toEqual([]);
-  });
-
-  it('applies mute, then solo, then volume', () => {
-    const a = { ...mix };
-    const b = { ...mix, soloed: true, volume: 0.5 };
-    expect(effectiveGain(a, [a])).toBe(0.8);
-    expect(effectiveGain(a, [a, b])).toBe(0);
-    expect(effectiveGain(b, [a, b])).toBe(0.5);
-    expect(effectiveGain({ ...b, muted: true }, [a, b])).toBe(0);
   });
 
   it('wraps positions at the loop end only when coming from before it', () => {

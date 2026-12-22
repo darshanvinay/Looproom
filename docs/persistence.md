@@ -61,7 +61,7 @@ The old keys are imported once, as "My project", and never changed.
 
 `ProjectDocument` is separate from `ProjectState`. It holds BPM, drum
 volumes, the pattern library with each melody's instrument, and the arrangement's tracks, clips and
-loop. `view` holds the open patterns, cursor, snap and zoom. Selections aren't
+loop, and the mixer. `view` holds the open patterns, cursor, snap and zoom. Selections aren't
 saved.
 
 Imported sounds are saved as `asset:<id>` addresses, never as audio. A project
@@ -74,6 +74,11 @@ app can't read a version 2 project.
 Version 3 (editing tools) added clip offsets, muted clips and notes, and notes
 between the sixteenths. All are left out when not used, so version 2 projects
 need no changes on load.
+
+Version 4 (mixer) moved volume and solo from the track to a mixer channel. Older
+projects get a channel per track. It has empty `effects` and `sends` lists for what
+comes next. A project with something in them is refused, because opening it
+without its effects would lose them at the next autosave.
 
 Each pattern is stored once. On load, the open patterns are shared by reference
 with the editors, which `projectReducer` relies on.

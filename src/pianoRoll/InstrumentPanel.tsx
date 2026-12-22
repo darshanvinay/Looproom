@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { INSTRUMENT_LIMITS, SYNTH_PRESETS, noteName, type InstrumentConfig } from '../engine';
 import { INSTRUMENTS } from '../sequencer/instruments';
 import type { Sound } from '../sounds/sound';
@@ -17,12 +18,14 @@ interface InstrumentPanelProps {
   missing: boolean;
   /** Why the last chosen sound couldn't be used. */
   error: string | null;
+  /** Picks its mixer channel. */
+  channel?: ReactNode;
   onChoose: (sound: Sound) => void;
   onChange: (instrument: InstrumentConfig) => void;
 }
 
 /** The melody's sound: which one it is, and its settings. */
-export function InstrumentPanel({ instrument, importedSounds, missing, error, onChoose, onChange }: InstrumentPanelProps) {
+export function InstrumentPanel({ instrument, importedSounds, missing, error, channel, onChoose, onChange }: InstrumentPanelProps) {
   const samples = [
     { label: 'Samples', choices: INSTRUMENTS.map((i) => ({ url: i.sampleUrl, name: i.label })) },
     { label: 'Imported', choices: importedSounds },
@@ -80,6 +83,7 @@ export function InstrumentPanel({ instrument, importedSounds, missing, error, on
       volumeLabel="Piano roll volume"
       volume={instrument.volume}
       onVolumeChange={(volume) => onChange({ ...instrument, volume })}
+      channel={channel}
       options={instrument.type === 'sampler' && <SamplerOptions instrument={instrument} onChange={onChange} />}
     >
       {instrument.type === 'synth' ? (

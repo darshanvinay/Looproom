@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AssetLibrary } from '../assets/assetLibrary';
 import { createMemoryAssetStore, wavFile } from '../assets/testing/memoryAssetStore';
 import { createClipboard } from '../clipboard/clipboard';
-import type { LoopRange, Pattern, PlaybackMode, Song } from '../engine';
+import type { Levels, LoopRange, MixerConfig, Pattern, PlaybackMode, Song } from '../engine';
+import type { MixerChannel } from '../mixer/mixerState';
 import { CELL_WIDTH, topOfPitch } from '../pianoRoll/geometry';
 import { serializeProject } from './persistence/projectDocument';
 import { openLastProject, type OpenedProject } from './persistence/projectLibrary';
@@ -23,6 +24,7 @@ function createFakeEngine() {
     playheadStep: null as number | null,
     playheadPosition: null as number | null,
     song: null as Song | null,
+    mixer: null as MixerConfig | null,
     loop: null as LoopRange | null,
     mode: 'pattern' as PlaybackMode,
     bpm: 0,
@@ -33,6 +35,10 @@ function createFakeEngine() {
       engine.mode = mode;
     }),
     setSong: vi.fn((song: Song) => void (engine.song = song)),
+    setMixer: vi.fn((mixer: MixerConfig) => void (engine.mixer = mixer)),
+    setMelodyChannel: vi.fn(),
+    watchLevels: vi.fn(() => () => {}),
+    levelsOf: vi.fn((_id: string) => null as Levels | null),
     setLoop: vi.fn((loop: LoopRange | null) => void (engine.loop = loop)),
     setBpm: vi.fn((bpm: number) => void (engine.bpm = bpm)),
     onPlaybackEnd: (listener: () => void) => {
@@ -214,8 +220,82 @@ describe('Workspace', () => {
       click('Mute Drums');
       click('Mixer');
       click('Solo Melody');
-      fireEvent.change(screen.getByRole('slider', { name: 'Melody track volume' }), { target: { value: '0.4' } });
-      expect(engine.song!.tracks).toMatchObject([{ muted: true, soloed: false }, { soloed: true, volume: 0.4 }]);
+      fireEvent.change(screen.getByRole('slider', { name: 'Melody volume' }), { target: { value: '0.75' } });
+      fireEvent.change(screen.getByRole('slider', { name: 'Melody pan' }), { target: { value: '0.25' } });
+      expect(engine.song!.tracks).toMatchObject([{ muted: true }, { muted: false }]);
+      expect(engine.mixer!.channels).toMatchObject([{ muted: false, soloed: false }, { soloed: true, volume: 1, pan: -0.5 }]);
+    });
+
+    describe('mixer', () => {
+      const pick = (name: string, value: string) => fireEvent.change(screen.getByRole('combobox', { name }), { target: { value } });
+      const channels = () => engine.mixer!.channels as readonly MixerChannel[];
+      const undo = () => fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+      beforeEach(() => click('Mixer'));
+
+      it('adds, names, colours and deletes a channel, with undo', () => {
+        click('+ Add channel');
+        const field = screen.getByRole('textbox', { name: 'Channel name' });
+        fireEvent.change(field, { target: { value: 'Vocals' } });
+        fireEvent.blur(field);
+        click('purple');
+        expect(channels().at(-1)).toMatchObject({ name: 'Vocals', color: 'purple' });
+        pick('Send something here', 'track:melody');
+        expect(engine.song!.tracks[1]!.channelId).toBe(channels().at(-1)!.id);
+        click('Delete channel');
+        expect(channels()).toHaveLength(2);
+        expect(engine.song!.tracks[1]!.channelId).toBe('master');
+        undo();
+        expect(channels().at(-1)!.name).toBe('Vocals');
+        expect(engine.song!.tracks[1]!.channelId).toBe(channels().at(-1)!.id);
+      });
+
+      it('gives a drum sound a channel of its own from the channel rack, in one step', () => {
+        click('Channel rack');
+        pick('Mixer channel of Kick', 'new');
+        const kick = channels().at(-1)!;
+        expect(kick).toMatchObject({ name: 'Kick', color: 'orange' });
+        expect(engine.song!.tracks[0]).toMatchObject({ routes: { kick: kick.id } });
+        undo();
+        expect(channels()).toHaveLength(2);
+        expect(engine.song!.tracks[0]).toMatchObject({ routes: {} });
+      });
+
+      it('plays the open melody through the channel it is given', () => {
+        expect(engine.setMelodyChannel).toHaveBeenLastCalledWith('channel-melody');
+        click('Piano roll');
+        pick('Mixer channel of Melody 1', 'channel-drums');
+        expect(engine.setMelodyChannel).toHaveBeenLastCalledWith('channel-drums');
+      });
+
+      it('comes back after a reload', async () => {
+        vi.useFakeTimers();
+        fireEvent.change(screen.getByRole('slider', { name: 'Master volume' }), { target: { value: '0' } });
+        click('Solo Drums');
+        await act(() => vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS));
+        const before = engine.mixer;
+        cleanup();
+        await open();
+        expect(engine.mixer).toEqual(before);
+        expect(engine.mixer).toMatchObject({ master: { volume: 0 }, channels: [{ soloed: true }, {}] });
+      });
+
+      it('shows levels, lights the clip light until it is clicked, and stops measuring when closed', async () => {
+        const unwatch = vi.fn();
+        engine.watchLevels.mockReturnValue(unwatch);
+        click('Mixer');
+        engine.levelsOf.mockImplementation((id) => (id === 'master' ? { left: 1.5, right: 0 } : null));
+        click('Mixer');
+        await nextFrames();
+        const bars = [...screen.getByTestId('meter-master').querySelectorAll<HTMLElement>('[style]')];
+        expect(bars.map((b) => b.style.transform)).toEqual([expect.stringMatching(/scaleY\(0\.9/), 'scaleY(0)']);
+        const light = button('Clear the clip light');
+        expect(light.dataset.clipped).toBe('true');
+        engine.levelsOf.mockReturnValue(null);
+        fireEvent.click(light);
+        expect(light.dataset.clipped).toBeUndefined();
+        click('Mixer');
+        expect(unwatch).toHaveBeenCalledTimes(3);
+      });
     });
 
     it('sets the tempo', () => {
