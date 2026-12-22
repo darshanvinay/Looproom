@@ -68,6 +68,9 @@ const MIXER: Record<MixerAction['type'], string> = {
   setChannel: 'mixer channel',
   addChannel: 'add channel',
   removeChannel: 'delete channel',
+  addSend: 'add send',
+  removeSend: 'delete send',
+  setSendAmount: 'send amount',
   addEffect: 'add effect',
   removeEffect: 'delete effect',
   moveEffect: 'move effect',
@@ -114,6 +117,7 @@ export function mergeKeyOf(action: ProjectAction): string | null {
   } else if (action.type === 'mixer') {
     const { action: edit } = action;
     if (edit.type === 'setMasterVolume') return 'master volume';
+    if (edit.type === 'setSendAmount') return `send ${edit.channelId} ${edit.sendId}`;
     if (edit.type === 'setEffect') return `effect ${edit.id} ${Object.keys(edit.settings).join()}`;
     const changed = edit.type === 'setChannel' ? changedIn(edit.change) : undefined;
     if (edit.type === 'setChannel' && (changed === 'volume' || changed === 'pan')) return `${changed} ${edit.id}`;

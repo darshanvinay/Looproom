@@ -76,10 +76,9 @@ between the sixteenths. All are left out when not used, so version 2 projects
 need no changes on load.
 
 Version 4 (mixer) moved volume and solo from the track to a mixer channel. Older
-projects get a channel per track. It has empty `sends` lists for what comes
-next. A project with something in them, or with an effect this version doesn't
-know, is refused, because opening it without them would lose them at the next
-autosave.
+projects get a channel per track. It also holds effects and sends. A
+project with an effect this version doesn't know is refused, because opening it
+without that effect would lose it at the next autosave.
 
 Each pattern is stored once. On load, the open patterns are shared by reference
 with the editors, which `projectReducer` relies on.

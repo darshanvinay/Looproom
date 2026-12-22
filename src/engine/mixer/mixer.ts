@@ -2,10 +2,10 @@ import { DEFAULT_BPM } from '../timing';
 import { ChannelStrip } from './channelStrip';
 import { loadWorklets } from './effects/worklets';
 import type { Levels } from './meter';
-import { EMPTY_MIXER, MASTER_ID, audibleChannels, type MixerConfig } from './mixerConfig';
+import { EMPTY_MIXER, MASTER_ID, openPaths, type MixerConfig } from './mixerConfig';
 
 /**
- * The running mixer: a strip per channel, all into the Master.
+ * The running mixer: a strip for each channel and send channel, all into the Master.
  *
  * `update()` compares the config with what is running, by channel id, and
  * changes only what differs. So it doesn't matter whether a new config comes
@@ -14,6 +14,8 @@ import { EMPTY_MIXER, MASTER_ID, audibleChannels, type MixerConfig } from './mix
 export class Mixer {
   private readonly master: ChannelStrip;
   private readonly strips = new Map<string, ChannelStrip>();
+  /** Deleted, but still fading out. */
+  private readonly leaving = new Set<ChannelStrip>();
   private config = EMPTY_MIXER;
   private watchers = 0;
 
@@ -35,16 +37,18 @@ export class Mixer {
   update(config: MixerConfig): void {
     this.config = config;
     const { bpm } = this;
-    const { master, channels } = config;
+    const { master, channels, sends } = config;
     this.master.update({ ...master, pan: 0, audible: true, bpm });
-    const audible = audibleChannels(channels);
+    const { toMaster, toSend } = openPaths(config);
+    const all = [...channels, ...sends];
     for (const [id, strip] of this.strips) {
-      if (channels.some((c) => c.id === id)) continue;
-      strip.dispose();
+      if (all.some((c) => c.id === id)) continue;
       this.strips.delete(id);
+      this.leaving.add(strip);
+      strip.retire(() => this.leaving.delete(strip));
     }
-    for (const { id, volume, pan, effects } of channels) {
-      const settings = { volume, pan, audible: audible.has(id), effects, bpm };
+    for (const { id, volume, pan, effects } of all) {
+      const settings = { volume, pan, audible: toMaster.has(id), effects, bpm };
       const strip = this.strips.get(id);
       if (strip) {
         strip.update(settings);
@@ -53,6 +57,14 @@ export class Mixer {
       const added = new ChannelStrip(this.context, this.master.input, settings);
       added.setMetered(this.watchers > 0);
       this.strips.set(id, added);
+    }
+    for (const { id, sends: amounts } of channels) {
+      this.strips.get(id)!.setSends(
+        amounts.flatMap((s) => {
+          const target = this.strips.get(s.id)?.input;
+          return target ? [{ id: s.id, target, level: toSend(id, s.id) ? s.amount : 0 }] : [];
+        }),
+      );
     }
   }
 
@@ -90,8 +102,9 @@ export class Mixer {
   }
 
   dispose(): void {
-    for (const strip of this.strips.values()) strip.dispose();
+    for (const strip of [...this.strips.values(), ...this.leaving]) strip.dispose();
     this.strips.clear();
+    this.leaving.clear();
     this.master.dispose();
   }
 

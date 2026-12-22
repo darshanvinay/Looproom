@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import { MASTER_ID, audibleChannels, type TrackSource } from '../engine';
+import { MASTER_ID, heardChannels, type TrackSource } from '../engine';
 import { STEPS_PER_BAR } from '../pianoRoll/pianoRollState';
 import type { ProjectDispatch } from '../history/useProjectHistory';
 import { lengthInSteps, trackSourceOf, type ProjectState } from '../project/projectState';
@@ -74,7 +74,7 @@ export function Arrangement({
   const stepWidth = barWidth / STEPS_PER_BAR;
   const bars = timelineBars(state);
   const width = bars * barWidth;
-  const audible = useMemo(() => audibleChannels(mixer.channels), [mixer.channels]);
+  const audible = useMemo(() => heardChannels({ channels: mixer.channels, sends: mixer.sends }), [mixer.channels, mixer.sends]);
   const patternsById = useMemo(() => new Map(patterns.map((p) => [p.id, p])), [patterns]);
 
   useArrangementPlayhead(engine, cursor, stepWidth, songMode, { scroller, line, marker });

@@ -333,6 +333,28 @@ describe('Workspace', () => {
         });
       });
 
+      it('shares one reverb between channels with a send', () => {
+        const slide = (name: string, value: string) => fireEvent.change(screen.getByRole('slider', { name }), { target: { value } });
+        pick('Add send', 'reverb');
+        const [send] = engine.mixer!.sends;
+        expect(send).toMatchObject({ name: 'Reverb', effects: [{ type: 'reverb', settings: { mix: 1 } }] });
+        expect(screen.queryByRole('region', { name: 'Playing here' })).toBeNull();
+        slide('Drums amount', '0.5');
+        click('Melody');
+        slide('Send to Reverb', '0.2');
+        expect(channels().map((c) => c.sends)).toEqual([[{ id: send!.id, amount: 0.5 }], [{ id: send!.id, amount: 0.2 }]]);
+        click('Reverb');
+        click('Delete Reverb');
+        expect(screen.getByRole('note').textContent).toMatch(/louder/);
+        click('Delete send');
+        expect(engine.mixer!.sends).toEqual([]);
+        expect(channels().every((c) => c.sends.length === 0)).toBe(true);
+        undo();
+        undo();
+        expect(engine.mixer!.sends).toHaveLength(1);
+        expect(channels()[1]!.sends).toHaveLength(1);
+      });
+
       it('gives a drum sound a channel of its own from the channel rack, in one step', () => {
         click('Channel rack');
         pick('Mixer channel of Kick', 'new');

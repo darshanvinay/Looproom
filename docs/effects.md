@@ -80,7 +80,7 @@ Part of one core per effect, in stereo, measured in the Claude app's built-in br
 | 2.0% | 5.9% | 1.2% | 0.35% | 0.35% | 0.2% |
 
 16 channels with all five played without dropouts. About 30 channels with four or
-five each didn't. Sharing one reverb between channels needs send channels.
+five each didn't. To give many channels reverb, share one through a send.
 
 ## Adding an effect
 

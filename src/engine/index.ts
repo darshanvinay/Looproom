@@ -26,9 +26,11 @@ export { DEFAULT_BPM, MIN_BPM, MAX_BPM } from './timing';
 export {
   MASTER_ID,
   MAX_CHANNEL_VOLUME,
-  audibleChannels,
+  heardChannels,
   type ChannelConfig,
   type MixerConfig,
+  type SendAmount,
+  type SendConfig,
 } from './mixer/mixerConfig';
 export {
   EFFECTS,

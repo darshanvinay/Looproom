@@ -38,6 +38,10 @@ const song = run([
   mixer({ type: 'moveEffect', channelId: 'channel-drums', id: 'fx2', to: 0 }),
   mixer({ type: 'addEffect', channelId: 'master', id: 'fx3', effect: 'eq' }),
   mixer({ type: 'setEffectEnabled', channelId: 'master', id: 'fx3', enabled: false }),
+  mixer({ type: 'addSend', id: 's1', name: 'Reverb', effect: { id: 'fx4', type: 'reverb' } }),
+  mixer({ type: 'addSend', id: 's2', name: 'Delay', effect: { id: 'fx5', type: 'delay' } }),
+  mixer({ type: 'setChannel', id: 's2', change: { volume: 0.7, pan: 0.5, soloed: true } }),
+  mixer({ type: 'setSendAmount', channelId: 'channel-drums', sendId: 's1', amount: 0.35 }),
   { type: 'route', source: { kind: 'drum', id: 'kick' }, channelId: 'extra' },
   { type: 'route', source: { kind: 'melody', id: 'melody-1' }, channelId: 'extra' },
   arrangement({ type: 'addTrack', id: 't3' }),
@@ -94,6 +98,7 @@ describe('round trip', () => {
     let state = createInitialProject();
     let mostClips = 0;
     let onExtraTracks = 0;
+    let mostSent = 0;
     for (let i = 0; i < 3000; i++) {
       const { clip } = state.pianoRoll;
       const { clips } = state.arrangement;
@@ -119,7 +124,7 @@ describe('round trip', () => {
         },
         () => ({ type: 'addPattern', id: `p${i}`, source: track, copy: random() < 0.5 }),
         () => ({ type: 'openPattern', id: pick(state.patterns).id }),
-        () => arrangement({ type: 'addClip', clip: { id: `c${i}`, trackId: track, patternId: state.openPatternIds[track], start: between(-9, 8100), length: between(-9, 200) } }),
+        () => arrangement({ type: 'addClip', clip: { id: `c${i}`, trackId: pick(state.arrangement.tracks.filter((t) => t.source === track)).id, patternId: state.openPatternIds[track], start: between(-9, 8100), length: between(-9, 200) } }),
         () => arrangement({ type: 'moveClips', origins: someClips, delta: between(-200, 200), rows: Math.floor(between(-3, 4)) }),
         () => arrangement({ type: 'addTrack', id: `t${i}` }),
         () => arrangement({ type: 'removeTrack', id: pick(state.arrangement.tracks).id }),
@@ -142,7 +147,7 @@ describe('round trip', () => {
         () => mixer({ type: 'setChannel', id: pick([...state.mixer.channels, { id: 'gone' }]).id, change: { volume: between(-1, 4), pan: between(-2, 2), name: pick(['', ' ', 'x'.repeat(90), 'Lead']), muted: random() < 0.5, soloed: random() < 0.5 } }),
         () => mixer({ type: 'setMasterVolume', volume: between(-1, 4) }),
         () => {
-          const channelId = pick([...state.mixer.channels.map((c) => c.id), 'master', 'gone']);
+          const channelId = pick([...state.mixer.channels.map((c) => c.id), ...state.mixer.sends.map((s) => s.id), 'master', 'gone']);
           const { id, settings } = pick([...effectsOf(state.mixer, channelId), { id: 'gone', settings: {} }]);
           const names = Object.keys(settings);
           return mixer(pick([
@@ -153,6 +158,12 @@ describe('round trip', () => {
             { type: 'setEffect', channelId, id, settings: names.length ? { [pick(names)]: pick([between(-50, 30000), between(-1, 2), 'hard', NaN]) } : {} },
           ] as const));
         },
+        () => mixer({ type: 'addSend', id: pick([`s${i}`, 'channel-drums']), name: 'Reverb', effect: { id: `sfx${i}`, type: pick(EFFECT_TYPES) } }),
+        () => mixer({ type: 'removeSend', id: pick([...state.mixer.sends, { id: 'gone' }]).id }),
+        () => mixer({ type: 'setChannel', id: pick([...state.mixer.sends, { id: 'gone' }]).id, change: { volume: between(-1, 4), soloed: random() < 0.5 } }),
+        ...[1, 2].map(() => () =>
+          mixer({ type: 'setSendAmount', channelId: pick([...state.mixer.channels, ...state.mixer.sends]).id, sendId: pick([...state.mixer.sends, { id: 'gone' }]).id, amount: pick([between(-1, 2), 0, NaN]) }),
+        ),
         () => mixer({ type: 'addChannel', id: `ch${i}` }),
         () => mixer({ type: 'removeChannel', id: pick([...state.mixer.channels, { id: 'gone' }]).id }),
         () => ({
@@ -170,6 +181,7 @@ describe('round trip', () => {
       state = projectReducer(state, action);
       mostClips = Math.max(mostClips, state.arrangement.clips.length);
       onExtraTracks += state.arrangement.clips.filter((c) => c.trackId.startsWith('t')).length;
+      mostSent = Math.max(mostSent, state.mixer.channels.filter((c) => c.sends.length > 0).length);
       if (i % 20 === 0) {
         const loaded = load(serializeProject(state));
         expect(loaded).toEqual(withoutTransient(state));
@@ -179,6 +191,7 @@ describe('round trip', () => {
     // The run did cover songs with clips, on added tracks too.
     expect(mostClips).toBeGreaterThan(3);
     expect(onExtraTracks).toBeGreaterThan(0);
+    expect(mostSent).toBeGreaterThan(1);
   });
 });
 
@@ -292,7 +305,13 @@ describe('invalid data', () => {
     ['a melody on a missing channel', (d) => (d.patterns[1].channelId = 'gone')],
     ['a drum on a missing channel', (d) => (d.mixer.drumRoutes.snare = 'gone')],
     ['an effect from a later version, which would be lost', (d) => (d.mixer.channels[0].effects[0].type = 'vocoder')],
-    ['sends from a later version', (d) => d.mixer.sends.push({ id: 's' })],
+    ['an incomplete send', (d) => d.mixer.sends.push({ id: 's' })],
+    ['an amount for a missing send', (d) => (d.mixer.channels[0].sends[0].id = 'gone')],
+    ['an amount over all of it', (d) => (d.mixer.channels[0].sends[0].amount = 1.2)],
+    ['two amounts for one send', (d) => d.mixer.channels[0].sends.push(d.mixer.channels[0].sends[0])],
+    ['a send with the id of a channel', (d) => (d.mixer.sends[1].id = 'channel-drums')],
+    ['a track that plays through a send', (d) => (d.arrangement.tracks[0].channelId = 's1')],
+    ['no list of sends', (d) => delete d.mixer.sends],
     ['an effect setting out of range', (d) => (d.mixer.channels[0].effects[1].settings.lowGain = 40)],
     ['a missing effect setting', (d) => delete d.mixer.master.effects[0].settings.lowCut],
     ['an unknown distortion shape', (d) => (d.mixer.channels[0].effects[0].settings.shape = 'square')],
