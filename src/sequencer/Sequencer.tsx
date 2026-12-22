@@ -1,6 +1,6 @@
-import { useState, type Dispatch } from 'react';
+import { useState, type Dispatch, type ReactNode } from 'react';
 import { SoundPanel } from '../ui/SoundPanel';
-import { INSTRUMENTS } from './instruments';
+import { INSTRUMENTS, type InstrumentDefinition } from './instruments';
 import type { SequencerAction, SequencerState } from './sequencerState';
 import { TrackRow } from './TrackRow';
 import { usePlayhead, type SequencerEngine } from './useSequencerEngine';
@@ -12,10 +12,12 @@ interface SequencerProps {
   dispatch: Dispatch<SequencerAction>;
   /** Whether this pattern is what's playing, so the steps can follow along. */
   playing: boolean;
+  /** Picks the mixer channel of a drum sound. */
+  channelOf?: (drum: InstrumentDefinition) => ReactNode;
 }
 
 /** The channel rack: one row of steps per drum, and the selected drum's sound. */
-export function Sequencer({ engine, state, dispatch, playing }: SequencerProps) {
+export function Sequencer({ engine, state, dispatch, playing, channelOf }: SequencerProps) {
   const playheadStep = usePlayhead(engine, playing);
   const [selectedId, setSelectedId] = useState(INSTRUMENTS[0]!.id);
   const selected = INSTRUMENTS.find((i) => i.id === selectedId)!;
@@ -30,6 +32,7 @@ export function Sequencer({ engine, state, dispatch, playing }: SequencerProps) 
         volumeLabel="Selected sound volume"
         volume={state.volumes[selected.id] ?? 0}
         onVolumeChange={(volume) => setVolume(selected.id, volume)}
+        channel={channelOf?.(selected)}
       />
       <div className="flex min-w-0 flex-1 flex-col gap-2 overflow-auto p-4">
         {INSTRUMENTS.map((instrument) => (

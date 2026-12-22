@@ -1,4 +1,5 @@
 import type { ArrangementAction } from '../arrangement/arrangementState';
+import type { ChannelChange, MixerAction } from '../mixer/mixerState';
 import type { PianoRollAction } from '../pianoRoll/pianoRollState';
 import type { ProjectAction } from '../project/projectState';
 import type { SequencerAction } from '../sequencer/sequencerState';
@@ -19,7 +20,8 @@ const ARRANGEMENT: Partial<Record<ArrangementAction['type'], string>> = {
   duplicateClips: 'duplicate clips',
   deleteClips: 'delete clips',
   pasteClips: 'paste clips',
-  setTrackMix: 'track mix',
+  setTrackMuted: 'mute track',
+  setTrackChannel: 'mixer routing',
   setLoopRange: 'loop range',
   setLoopEnabled: 'loop on or off',
 };
@@ -52,6 +54,25 @@ const SEQUENCER: Record<SequencerAction['type'], string> = {
   setVolume: 'drum volume',
 };
 
+const CHANNEL: Record<keyof ChannelChange, string> = {
+  name: 'rename channel',
+  color: 'channel colour',
+  volume: 'channel volume',
+  pan: 'pan',
+  muted: 'mute channel',
+  soloed: 'solo channel',
+};
+
+const MIXER: Record<MixerAction['type'], string> = {
+  setMasterVolume: 'master volume',
+  setChannel: 'mixer channel',
+  addChannel: 'add channel',
+  removeChannel: 'delete channel',
+};
+
+/** What a channel edit changes: one thing at a time, in practice. */
+const changedIn = (change: ChannelChange) => Object.keys(change)[0] as keyof ChannelChange | undefined;
+
 export function labelOf(action: ProjectAction): string {
   switch (action.type) {
     case 'arrangement':
@@ -60,6 +81,12 @@ export function labelOf(action: ProjectAction): string {
       return PIANO_ROLL[action.action.type] ?? 'edit';
     case 'sequencer':
       return SEQUENCER[action.action.type];
+    case 'mixer': {
+      const changed = action.action.type === 'setChannel' ? changedIn(action.action.change) : undefined;
+      return changed ? CHANNEL[changed] : MIXER[action.action.type];
+    }
+    case 'route':
+      return 'mixer routing';
     case 'addPattern':
       return action.copy ? 'duplicate pattern' : 'new pattern';
     case 'addRecording':
@@ -79,9 +106,11 @@ export function mergeKeyOf(action: ProjectAction): string | null {
   } else if (action.type === 'pianoRoll') {
     if (action.action.type === 'setVelocities') return `velocity ${action.action.ids.join()}`;
     if (action.action.type === 'setInstrument') return `instrument ${action.action.instrument.type} ${action.action.instrument.name}`;
-  } else if (action.type === 'arrangement') {
+  } else if (action.type === 'mixer') {
     const { action: edit } = action;
-    if (edit.type === 'setTrackMix' && edit.mix.volume !== undefined) return `mix ${edit.trackId}`;
+    if (edit.type === 'setMasterVolume') return 'master volume';
+    const changed = edit.type === 'setChannel' ? changedIn(edit.change) : undefined;
+    if (edit.type === 'setChannel' && (changed === 'volume' || changed === 'pan')) return `${changed} ${edit.id}`;
   }
   return null;
 }

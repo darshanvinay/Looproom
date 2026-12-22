@@ -52,7 +52,7 @@ describe('steps', () => {
   });
 
   it('does not record an edit that changes nothing', () => {
-    expect(run([edit(bpm(120)), edit(arrangement({ type: 'setTrackMix', trackId: 'drums', mix: { volume: 1 } }))]).past).toHaveLength(0);
+    expect(run([edit(bpm(120)), edit({ type: 'mixer', action: { type: 'setChannel', id: 'channel-drums', change: { volume: 1 } } })]).past).toHaveLength(0);
   });
 
   it('makes actions sent together one step', () => {

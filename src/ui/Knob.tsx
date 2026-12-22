@@ -9,6 +9,10 @@ interface KnobProps {
   text?: string;
   onChange: (value: number) => void;
   size?: number;
+  /** Double-click. */
+  onReset?: () => void;
+  /** Fill from the middle, for something that goes both ways, such as pan. */
+  fromCentre?: boolean;
 }
 
 /** Pointer travel for the full range. */
@@ -23,16 +27,19 @@ const point = (value: number, radius: number) => {
  * A rotary control from 0 to 1: drag up or down. The range input inside it is
  * invisible and only there for the keyboard and screen readers.
  */
-export function Knob({ label, value, text, onChange, size = 28 }: KnobProps) {
+export function Knob({ label, value, text, onChange, size = 28, onReset, fromCentre = false }: KnobProps) {
   const drag = useRef<{ y: number; value: number } | null>(null);
   const onPointerMove = (e: PointerEvent) => {
     if (!drag.current) return;
     const next = drag.current.value + (drag.current.y - e.clientY) / DRAG_RANGE_PX;
     onChange(Math.min(1, Math.max(0, Math.round(next * 100) / 100)));
   };
+  const from = fromCentre ? Math.min(0.5, value) : 0;
+  const to = fromCentre ? Math.max(0.5, value) : value;
   return (
     <div
-      title={`${label}: ${text ?? Math.round(value * 100)}. Drag up or down.`}
+      title={`${label}: ${text ?? Math.round(value * 100)}. Drag up or down${onReset ? ', double-click to reset' : ''}.`}
+      onDoubleClick={onReset}
       className="relative shrink-0 cursor-ns-resize touch-none rounded-full has-focus-visible:ring-2 has-focus-visible:ring-accent"
       style={{ width: size, height: size }}
       onPointerDown={(e) => {
@@ -47,7 +54,7 @@ export function Knob({ label, value, text, onChange, size = 28 }: KnobProps) {
       <svg aria-hidden width={size} height={size} viewBox="0 0 24 24">
         <path d={`M${point(0, 10)}A10 10 0 1 1 ${point(1, 10)}`} fill="none" strokeWidth={2.5} className="stroke-lcd" />
         <path
-          d={`M${point(0, 10)}A10 10 0 ${value > 2 / 3 ? 1 : 0} 1 ${point(value, 10)}`}
+          d={`M${point(from, 10)}A10 10 0 ${to - from > 2 / 3 ? 1 : 0} 1 ${point(to, 10)}`}
           fill="none"
           strokeWidth={2.5}
           className="stroke-accent"

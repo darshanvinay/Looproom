@@ -9,6 +9,7 @@ const run = (actions: ProjectAction[], from = createInitialProject()) => actions
 const sequencer = (action: Extract<ProjectAction, { type: 'sequencer' }>['action']): ProjectAction => ({ type: 'sequencer', action });
 const pianoRoll = (action: Extract<ProjectAction, { type: 'pianoRoll' }>['action']): ProjectAction => ({ type: 'pianoRoll', action });
 const arrangement = (action: Extract<ProjectAction, { type: 'arrangement' }>['action']): ProjectAction => ({ type: 'arrangement', action });
+const mixer = (action: Extract<ProjectAction, { type: 'mixer' }>['action']): ProjectAction => ({ type: 'mixer', action });
 
 /** Something changed from its default in every part of the project. */
 const song = run([
@@ -24,8 +25,13 @@ const song = run([
   { type: 'openPattern', id: 'beat-1' },
   arrangement({ type: 'addClip', clip: { id: 'c1', trackId: 'drums', patternId: 'b2', start: 16, length: 40 } }),
   arrangement({ type: 'addClip', clip: { id: 'c2', trackId: 'melody', patternId: 'melody-1', start: 0, length: 64 } }),
-  arrangement({ type: 'setTrackMix', trackId: 'drums', mix: { muted: true, volume: 0.6 } }),
-  arrangement({ type: 'setTrackMix', trackId: 'melody', mix: { soloed: true } }),
+  arrangement({ type: 'setTrackMuted', trackId: 'drums', muted: true }),
+  mixer({ type: 'setChannel', id: 'channel-drums', change: { volume: 1.6, pan: -0.25, name: 'Kit', color: 'red' } }),
+  mixer({ type: 'setChannel', id: 'channel-melody', change: { soloed: true, muted: true } }),
+  mixer({ type: 'setMasterVolume', volume: 0.9 }),
+  mixer({ type: 'addChannel', id: 'extra' }),
+  { type: 'route', source: { kind: 'drum', id: 'kick' }, channelId: 'extra' },
+  { type: 'route', source: { kind: 'melody', id: 'melody-1' }, channelId: 'extra' },
   arrangement({ type: 'addTrack', id: 't3' }),
   arrangement({ type: 'addClip', clip: { id: 'c3', trackId: 't3', patternId: 'm2', start: 0, length: 64 } }),
   { type: 'addRecording', id: 'r1', name: 'Loop', content: { sample: 'asset:loop', seconds: 61.5 } },
@@ -124,7 +130,20 @@ describe('round trip', () => {
         () => pianoRoll({ type: 'shiftVelocities', origins: someNotes, delta: between(-90, 90) }),
         () => arrangement({ type: 'duplicateClips', ids: someClips.map((c) => c.id), newIds: someClips.map((c) => `${c.id}-${i}`) }),
         () => arrangement({ type: 'deleteClips', ids: someClips.map((c) => c.id) }),
-        () => arrangement({ type: 'setTrackMix', trackId: track, mix: { muted: random() < 0.5, volume: between(-1, 2) } }),
+        () => arrangement({ type: 'setTrackMuted', trackId: track, muted: random() < 0.5 }),
+        () => mixer({ type: 'setChannel', id: pick([...state.mixer.channels, { id: 'gone' }]).id, change: { volume: between(-1, 4), pan: between(-2, 2), name: pick(['', ' ', 'x'.repeat(90), 'Lead']), muted: random() < 0.5, soloed: random() < 0.5 } }),
+        () => mixer({ type: 'setMasterVolume', volume: between(-1, 4) }),
+        () => mixer({ type: 'addChannel', id: `ch${i}` }),
+        () => mixer({ type: 'removeChannel', id: pick([...state.mixer.channels, { id: 'gone' }]).id }),
+        () => ({
+          type: 'route',
+          source: pick([
+            { kind: 'track', id: pick(state.arrangement.tracks).id },
+            { kind: 'melody', id: pick(state.patterns).id },
+            { kind: 'drum', id: pick(['kick', 'snare', 'hat', 'bass', 'gone']) },
+          ] as const),
+          channelId: pick([...state.mixer.channels.map((c) => c.id), 'master', 'gone', null]),
+        }),
         () => arrangement({ type: 'setLoopRange', start: between(-50, 9000), end: between(-50, 9000) }),
         () => arrangement({ type: 'setCursor', step: between(-50, 9000) }),
       ])();
@@ -151,6 +170,7 @@ describe('instruments', () => {
 
   it('opens a version 1 project with the sound and volume it had', () => {
     const loaded = load(edited((d) => {
+      toVersion3(d);
       d.version = 1;
       d.melodyVolume = 0.45;
       for (const p of d.patterns) delete p.instrument;
@@ -164,9 +184,48 @@ describe('instruments', () => {
   });
 });
 
+/** Turn a saved document into what version 3 of the format would have held. */
+function toVersion3(doc: any) {
+  doc.version = 3;
+  for (const track of doc.arrangement.tracks) {
+    const channel = doc.mixer.channels.find((c: { id: string }) => c.id === track.channelId);
+    Object.assign(track, { volume: Math.min(1, channel.volume), soloed: channel.soloed });
+    delete track.channelId;
+  }
+  for (const p of doc.patterns) delete p.channelId;
+  delete doc.mixer;
+}
+
+describe('version 3', () => {
+  it('gives each track a channel with its volume and solo, and keeps its mute', () => {
+    const { mixer: loaded, arrangement: a, patterns } = load(edited((d) => {
+      toVersion3(d);
+      d.arrangement.tracks[1].volume = 0.4;
+    }));
+    expect(a.tracks.map((t) => [t.muted, t.channelId])).toEqual([[true, 'channel-drums'], [false, 'channel-melody'], [false, 'channel-t3']]);
+    expect(loaded.channels).toMatchObject([
+      { id: 'channel-drums', name: 'Drums', color: 'orange', volume: 1, soloed: false, muted: false, pan: 0 },
+      { id: 'channel-melody', name: 'Melody', color: 'green', volume: 0.4, soloed: true, muted: false },
+      { id: 'channel-t3', volume: 1 },
+    ]);
+    expect(loaded).toMatchObject({ master: { volume: 1 }, drumRoutes: {} });
+    expect(patterns).toHaveLength(song.patterns.length);
+  });
+
+  it('refuses a track volume it could not have had', () => {
+    expect(deserializeProject(edited((d) => {
+      toVersion3(d);
+      d.arrangement.tracks[0].volume = 'loud';
+    })).ok).toBe(false);
+  });
+});
+
 it('opens a version 2 project, and leaves out offsets and mutes that are not used', () => {
-  const v2 = edited((d) => (d.version = 2));
-  expect(load(v2)).toEqual(withoutTransient(song));
+  const v2 = edited((d) => {
+    toVersion3(d);
+    d.version = 2;
+  });
+  expect(load(v2).arrangement.clips).toEqual(song.arrangement.clips);
   expect(serializeProject(song)).not.toMatch(/offset|"muted":(true|false),?"?patternId/);
   const loose = edited((d) => Object.assign(d.arrangement.clips[0], { offset: 0, muted: false }));
   expect(load(loose)).toEqual(withoutTransient(song));
@@ -205,6 +264,14 @@ describe('invalid data', () => {
     ['a root note off the MIDI range', (d) => (d.patterns[1].instrument.settings.zones[0].rootPitch = 128)],
     ['an attack of zero', (d) => (d.patterns[1].instrument.settings.attack = 0)],
     ['two melodies sharing one instrument id', (d) => (d.patterns[3].instrument.id = d.patterns[1].instrument.id)],
+    ['no mixer', (d) => delete d.mixer],
+    ['a pan too far left', (d) => (d.mixer.channels[0].pan = -1.1)],
+    ['an unknown channel colour', (d) => (d.mixer.channels[0].color = '#fff')],
+    ['a channel that calls itself the Master', (d) => (d.mixer.channels[3].id = 'master')],
+    ['a track on a missing channel', (d) => (d.arrangement.tracks[0].channelId = 'gone')],
+    ['a melody on a missing channel', (d) => (d.patterns[1].channelId = 'gone')],
+    ['a drum on a missing channel', (d) => (d.mixer.drumRoutes.snare = 'gone')],
+    ['effects from a later version, which would be lost', (d) => d.mixer.channels[0].effects.push({ type: 'reverb' })],
     ['a missing track', (d) => (d.arrangement.tracks.length = 1)],
     ['two drum tracks', (d) => (d.arrangement.tracks[1].source = 'drums')],
     ['a clip of a missing pattern', (d) => (d.arrangement.clips[0].patternId = 'gone')],

@@ -1,4 +1,4 @@
-import { VOLUME_RAMP_SECONDS } from './instrument';
+import { glide } from './glide';
 
 /** The volume control at the end of a synth or sampler: voices -> Channel -> destination. */
 export class Channel {
@@ -23,10 +23,7 @@ export class Channel {
     }
     if (volume === this.volume) return;
     this.volume = volume;
-    const { gain } = this.input;
-    const now = this.context.currentTime;
-    gain.cancelScheduledValues(now);
-    gain.setTargetAtTime(volume, now, VOLUME_RAMP_SECONDS / 3);
+    glide(this.input.gain, volume, this.context);
   }
 
   dispose(): void {

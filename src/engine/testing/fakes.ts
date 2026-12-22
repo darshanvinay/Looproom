@@ -38,8 +38,9 @@ export class FakeNode {
     this.connections.add(node);
     return node;
   }
-  disconnect(): void {
-    this.connections.clear();
+  disconnect(node?: FakeNode): void {
+    if (!node) this.connections.clear();
+    else if (!this.connections.delete(node)) throw new Error('InvalidAccessError: not connected');
   }
   get isConnected(): boolean {
     return this.connections.size > 0;
@@ -48,6 +49,19 @@ export class FakeNode {
 
 export class FakeGain extends FakeNode {
   readonly gain = new FakeParam();
+}
+
+export class FakePanner extends FakeNode {
+  readonly pan = new FakeParam();
+}
+
+export class FakeAnalyser extends FakeNode {
+  fftSize = 2048;
+  /** What it hears: every sample it returns. */
+  level = 0;
+  getFloatTimeDomainData(samples: Float32Array): void {
+    samples.fill(this.level);
+  }
 }
 
 export class FakeBufferSource extends FakeNode {
@@ -116,6 +130,9 @@ export class FakeAudioContext {
   readonly gains: FakeGain[] = [];
   readonly oscillators: FakeOscillator[] = [];
   readonly filters: FakeBiquad[] = [];
+  readonly panners: FakePanner[] = [];
+  readonly splitters: FakeNode[] = [];
+  readonly analysers: FakeAnalyser[] = [];
 
   createGain(): FakeGain {
     const gain = new FakeGain();
@@ -131,6 +148,21 @@ export class FakeAudioContext {
     const filter = new FakeBiquad();
     this.filters.push(filter);
     return filter;
+  }
+  createStereoPanner(): FakePanner {
+    const panner = new FakePanner();
+    this.panners.push(panner);
+    return panner;
+  }
+  createChannelSplitter(): FakeNode {
+    const splitter = new FakeNode();
+    this.splitters.push(splitter);
+    return splitter;
+  }
+  createAnalyser(): FakeAnalyser {
+    const analyser = new FakeAnalyser();
+    this.analysers.push(analyser);
+    return analyser;
   }
   createBufferSource(): FakeBufferSource {
     const source = new FakeBufferSource();

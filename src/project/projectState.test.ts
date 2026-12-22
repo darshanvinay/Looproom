@@ -12,7 +12,7 @@ const place = (id: string, trackId: string, patternId: string, start: number, le
   type: 'arrangement',
   action: { type: 'addClip', clip: { id, trackId, patternId, start, length } },
 });
-const songOf = (state: ProjectState) => buildSong(state.patterns, state.arrangement);
+const songOf = (state: ProjectState) => buildSong(state.patterns, state.arrangement, state.mixer.drumRoutes);
 
 describe('projectReducer', () => {
   it('writes editor changes back to the open pattern', () => {

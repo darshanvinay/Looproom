@@ -1,4 +1,3 @@
-import type { TrackMix } from '../engine';
 import { Icon } from '../ui/Icon';
 import { MuteLight } from '../ui/MuteLight';
 import { FOCUS } from '../ui/styles';
@@ -8,14 +7,16 @@ import { TRACK_STYLES } from './trackStyles';
 
 interface TrackHeaderProps {
   track: ArrangementTrack;
-  onMixChange: (mix: Partial<TrackMix>) => void;
+  /** Its mixer channel is soloed. */
+  soloed: boolean;
+  onMutedChange: (muted: boolean) => void;
   /** Given when the track is empty and can be removed. */
   onRemove?: () => void;
 }
 
-/** Name and mute light. Volume and solo are in the mixer. */
-export function TrackHeader({ track, onMixChange, onRemove }: TrackHeaderProps) {
-  const { name, muted, soloed } = track;
+/** Name and mute light. The rest is in the mixer. */
+export function TrackHeader({ track, soloed, onMutedChange, onRemove }: TrackHeaderProps) {
+  const { name, muted } = track;
   return (
     <div
       role="group"
@@ -37,7 +38,7 @@ export function TrackHeader({ track, onMixChange, onRemove }: TrackHeaderProps) 
         </button>
       )}
       {soloed && <span className="text-xs font-semibold text-solo">Solo</span>}
-      <MuteLight name={name} muted={muted} onChange={(next) => onMixChange({ muted: next })} />
+      <MuteLight name={name} muted={muted} onChange={onMutedChange} />
     </div>
   );
 }

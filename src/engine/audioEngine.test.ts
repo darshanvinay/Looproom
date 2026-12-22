@@ -278,8 +278,7 @@ describe('AudioEngine', () => {
       it('applies volume and settings to the next note', async () => {
         engine.setMelodyInstrument(synth({ volume: 0.4 }));
         await engine.previewNote(60);
-        const output = context.gains.find((g) => g.connections.has(context.gains[0]!) && g.gain.value === 0.4);
-        expect(output).toBeDefined();
+        expect(context.gains.some((g) => g.isConnected && g.gain.value === 0.4)).toBe(true);
         expect(context.oscillators).toHaveLength(1);
         engine.setMelodyInstrument(createInstrument('i', SYNTH_PRESETS.find((p) => p.id === 'piano')));
         await engine.previewNote(60);

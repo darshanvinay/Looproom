@@ -37,7 +37,7 @@ What each edit does to the data is in the reducers.
 each edit. Projects share what didn't change, so this is cheap, and a new kind
 of edit needs no undo code: only a name in `editLabels.ts`.
 
-- **Undoable:** patterns, notes, instruments, clips, tracks and their mix, loop,
+- **Undoable:** patterns, notes, instruments, clips, tracks, the mixer, loop,
   tempo and drum volumes. **Not:** selection, zoom, cursor, snap and open patterns.
 - **A drag is one step.** `useProjectHistory` groups every edit between pressing
   and releasing the pointer, for clips, notes, sliders and dials alike. Components

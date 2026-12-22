@@ -24,6 +24,14 @@ export {
 export { DEFAULT_PRESET, SYNTH_PRESETS, type SynthPreset } from './presets';
 export { MIN_BPM, MAX_BPM } from './timing';
 export {
+  MASTER_ID,
+  MAX_CHANNEL_VOLUME,
+  audibleChannels,
+  type ChannelConfig,
+  type MixerConfig,
+} from './mixer/mixerConfig';
+export type { Levels } from './mixer/meter';
+export {
   MAX_VELOCITY,
   createEmptyClip,
   notesAtStep,
@@ -34,7 +42,6 @@ export {
 export { MAX_PITCH, MIN_PITCH, isBlackKey, midiToFrequency, noteName } from './pitch';
 export {
   advancePosition,
-  effectiveGain,
   songEventsAtStep,
   songLength,
   type AudioSongClip,
@@ -43,6 +50,5 @@ export {
   type Song,
   type SongClip,
   type SongTrack,
-  type TrackMix,
   type TrackSource,
 } from './song';

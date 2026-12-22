@@ -25,9 +25,8 @@ Hint bar     what the open window does · save status
   [editing.md](editing.md).
 - **A playhead shows only where its own material is playing**: on the playlist
   in song mode, in the piano roll and channel rack in pattern mode.
-- **The mixer has no state of its own.** Drum strips are the channel rack's
-  volumes; track strips are the arrangement's mix, which the engine applies in
-  song mode only.
+- **The mixer** has a strip per channel and the selected channel's settings at the
+  right, see [mixer.md](mixer.md).
 
 ## Files
 
@@ -40,7 +39,7 @@ src/project/
   ImportedSounds.tsx  The user's own sounds, see sound-library.md
   ProjectDialogs.tsx  Questions the File menu asks, see persistence.md
   EditorWindow.tsx    Frame around an editor: title, tools, expand, close
-src/mixer/Mixer.tsx   Volume strips
+src/mixer/Mixer.tsx   Channel strips
 src/ui/               Knob, Menu, Dialog, MuteLight, SoundPanel, icons, shared classes
 src/index.css         The palette and fonts, as Tailwind theme tokens
 ```
@@ -50,4 +49,4 @@ colours, so the look can be changed in one place.
 
 ## Not built yet
 
-Changing a drum's sound, and in the mixer: level meters, master volume and per-drum mute.
+Changing a drum's sound.

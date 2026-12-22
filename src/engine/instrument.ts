@@ -1,17 +1,14 @@
+import { glide } from './glide';
 import { VoiceSet } from './voices';
 import type { InstrumentId } from './pattern';
 
 /**
  * A sample-based instrument ("channel" in FL Studio terms).
  *
- *   voices -> channel GainNode (volume) -> destination (master bus)
+ *   voices -> channel GainNode (volume) -> destination (its way to the mixer)
  *
- * The channel GainNode is the one place per-instrument volume lives. A future
- * mixer would insert its effects/insert chain between this node and the
- * master bus; nothing else here needs to change for that.
+ * The channel GainNode is the one place per-instrument volume lives.
  */
-
-export const VOLUME_RAMP_SECONDS = 0.01;
 
 export class Instrument {
   readonly id: InstrumentId;
@@ -48,12 +45,7 @@ export class Instrument {
       throw new RangeError(`Volume must be a finite number >= 0, got ${volume}`);
     }
     this.volume = volume;
-    // Setting .value directly while audio plays causes an audible click
-    // ("zipper noise"). setTargetAtTime glides to the new value instead.
-    const param = this.channel.gain;
-    const now = this.context.currentTime;
-    param.cancelScheduledValues(now);
-    param.setTargetAtTime(volume, now, VOLUME_RAMP_SECONDS / 3);
+    glide(this.channel.gain, volume, this.context);
   }
 
   /** Schedule one hit at audio time `when`. Does nothing if no sample is loaded. */

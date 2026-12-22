@@ -12,7 +12,7 @@ Project
 ├─ sequencer         drum editor state (pattern, BPM, instrument volumes)
 ├─ pianoRoll         melody editor state (clip, selection, volume)
 └─ arrangement
-   ├─ tracks         { id, name, source, muted, soloed, volume }  one drum, 1+ melody
+   ├─ tracks         { id, name, source, muted, channelId }  one drum, 1+ melody
    ├─ clips          { id, trackId, patternId, start, length, offset?, muted? }
    ├─ loop           { enabled, start, end }
    └─ cursor, snap, barWidth, selectedIds
@@ -90,15 +90,9 @@ address and its length in seconds. Its clips go on melody tracks.
 
 ## Mixing
 
-```
-instrument channels ─► drums bus ──┐
-instruments, recordings ─► their track's bus ─┼─► master
-```
-
-Mute, solo and track volume set the bus gain, separate from the volumes in the
-sequencer and piano roll. They apply only in song mode, so a track muted in
-the arrangement can still be heard while editing its pattern. Mute wins over
-solo.
+Each track plays through a mixer channel, see [mixer.md](mixer.md). A track's own
+mute silences its clips and applies only in song mode, so a muted track can
+still be heard while editing its pattern.
 
 ## Engine API added
 
@@ -114,7 +108,6 @@ solo.
 
 ```
 src/engine/song.ts            Song types, step lookup, loop and solo rules (pure)
-src/engine/trackBus.ts        Per-track gain stage
 src/engine/audioClips.ts      Plays recordings
 src/project/
   projectState.ts             Project reducer and pattern library
@@ -141,11 +134,11 @@ src/arrangement/
 
 A sound belongs to a melody, not to a track, so a melody sounds the same in the
 piano roll and wherever its clips are. For each melody track, matched by id in
-`setSong`, the engine keeps a `TrackBus` and one player per instrument its clips
+`setSong`, the engine keeps one player per instrument its clips
 use. A separate player handles pattern mode and previews, so a muted track can
 still be heard while it's edited. See [instruments.md](instruments.md).
 
-There is exactly one drum track, because the drum instruments share one bus.
+There is exactly one drum track, because the drum sounds exist only once.
 
 A new kind of track needs a `TrackSource` value, a playback branch in the
 engine and a `LibraryPattern` variant with its editor.

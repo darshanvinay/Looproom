@@ -147,14 +147,14 @@ describe('arrangementReducer', () => {
     expect(next.selectedIds).toEqual(['b']);
   });
 
-  it('sets mute, solo and volume per track', () => {
+  it('mutes a track and sets its channel', () => {
     const state = apply(
       withClips(),
-      { type: 'setTrackMix', trackId: 'drums', mix: { muted: true } },
-      { type: 'setTrackMix', trackId: 'melody', mix: { volume: 3 } },
+      { type: 'setTrackMuted', trackId: 'drums', muted: true },
+      { type: 'setTrackChannel', trackId: 'melody', channelId: 'master' },
     );
-    expect(state.tracks[0]).toMatchObject({ muted: true, volume: 1 });
-    expect(state.tracks[1]).toMatchObject({ muted: false, volume: 1 });
+    expect(state.tracks[0]).toMatchObject({ muted: true, channelId: 'channel-drums' });
+    expect(state.tracks[1]).toMatchObject({ muted: false, channelId: 'master' });
   });
 
   it('setting a loop range turns the loop on and keeps it at least a step long', () => {

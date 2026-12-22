@@ -14,6 +14,8 @@ import type { AssetLibrary } from '../assets/assetLibrary';
 import { filesFromDrop } from '../assets/importFiles';
 import { useAssets } from '../assets/useAssets';
 import { assetUrl, type AudioEngine, type PlaybackMode, type TrackSource } from '../engine';
+import { ChannelSelect } from '../mixer/ChannelSelect';
+import type { MeterEngine } from '../mixer/LevelMeter';
 import { Mixer } from '../mixer/Mixer';
 import { PianoRoll, PianoRollTools, quantizeAction } from '../pianoRoll/PianoRoll';
 import type { PianoRollAction } from '../pianoRoll/pianoRollState';
@@ -53,7 +55,7 @@ const HINTS: Record<EditorId | 'playlist', string> = {
   playlist: 'Click a clip to open it. Drag it to move it, or below the last track to play it at the same time. Drag sounds here from the browser or Finder.',
   pianoRoll: 'Click to draw a note, right-click to delete it. Drag a sound or an audio file here to play the melody with it.',
   channelRack: 'Click a step to turn it on or off. Click a name to hear that sound.',
-  mixer: 'Drag a fader to set a level. Track levels, mute and solo are heard when SONG is on.',
+  mixer: 'Click a channel to choose what plays through it. Double-click its name to rename it, or a fader or knob to reset it.',
 };
 
 /** Mouse gestures, listed in Help with the shortcuts. */
@@ -73,11 +75,12 @@ const TOOL_HINTS: Record<ToolId, string> = {
 
 const EDIT_MENU = ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', 'duplicateClips', 'duplicateNotes', 'deleteClips', 'deleteNotes', 'quantize', 'loopSelection'];
 
-const EDITOR_HEIGHTS: Record<EditorId, number> = { pianoRoll: 420, channelRack: 260, mixer: 360 };
+const EDITOR_HEIGHTS: Record<EditorId, number> = { pianoRoll: 420, channelRack: 300, mixer: 360 };
 const EDITOR_FOR: Record<TrackSource, 'channelRack' | 'pianoRoll'> = { drums: 'channelRack', melody: 'pianoRoll' };
 
 export type WorkspaceEngine = ProjectEngine &
   ArrangementEngine &
+  MeterEngine &
   Pick<AudioEngine, 'setPlaybackMode' | 'setMetronomeEnabled' | 'previewSample' | 'stopPreview' | 'unloadSample' | 'samplePeaks'>;
 
 /**
@@ -562,6 +565,14 @@ export function Workspace({ engine, store, assetLibrary, clipboard, opened, onOp
                     dispatchTogether={(actions) => dispatch(actions.map((action) => ({ type: 'pianoRoll', action })), 'instrument')}
                     importedSounds={importedSounds}
                     onImportFiles={importDropped}
+                    channel={
+                      <ChannelSelect
+                        project={project}
+                        dispatch={dispatch}
+                        source={{ kind: 'melody', id: openPatternIds.melody }}
+                        name={patternName('melody')}
+                      />
+                    }
                     soundMissing={silentPatternIds.has(openPatternIds.melody)}
                   />
                 </EditorWindow>
@@ -585,12 +596,15 @@ export function Workspace({ engine, store, assetLibrary, clipboard, opened, onOp
                     state={project.sequencer}
                     dispatch={dispatchSequencer}
                     playing={playing && mode === 'pattern'}
+                    channelOf={({ id, label }) => (
+                      <ChannelSelect project={project} dispatch={dispatch} source={{ kind: 'drum', id }} name={label} />
+                    )}
                   />
                 </EditorWindow>
               )}
               {editor === 'mixer' && (
                 <EditorWindow title="Mixer" height={EDITOR_HEIGHTS.mixer} {...windowProps}>
-                  <Mixer project={project} dispatch={dispatch} />
+                  <Mixer engine={engine} project={project} dispatch={dispatch} />
                 </EditorWindow>
               )}
             </div>

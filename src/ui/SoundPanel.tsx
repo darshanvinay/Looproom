@@ -15,13 +15,15 @@ interface SoundPanelProps {
   onVolumeChange: (volume: number) => void;
   /** Settings that aren't dials. */
   options?: ReactNode;
+  /** Where it goes in the mixer. */
+  channel?: ReactNode;
   /** More dials, after the volume. */
   children?: ReactNode;
 }
 
 /** The sound being edited, on the left of the piano roll and channel rack. */
 export function SoundPanel(props: SoundPanelProps) {
-  const { name, colorClass, sound, message, volumeLabel, volume, onVolumeChange, options, children } = props;
+  const { name, colorClass, sound, message, volumeLabel, volume, onVolumeChange, options, channel, children } = props;
   return (
     <div
       className="flex w-44 shrink-0 flex-col gap-4 overflow-y-auto border-r-2 border-edge bg-[#3b464e] p-3"
@@ -46,6 +48,7 @@ export function SoundPanel(props: SoundPanelProps) {
         <Dial label="Volume" name={volumeLabel} value={volume} onChange={onVolumeChange} />
         {children}
       </div>
+      {channel}
     </div>
   );
 }

@@ -128,8 +128,8 @@ function afterJump(state: HistoryState, step: HistoryStep, past: readonly Histor
 const push = (steps: readonly HistoryStep[], step: HistoryStep) => [...steps, step].slice(-MAX_STEPS_KEPT);
 
 /** Everything undo covers. The rest of the project is where the user is, not what they made. */
-function musicOf({ patterns, sequencer, arrangement }: ProjectState) {
-  return [patterns, sequencer.bpm, sequencer.volumes, arrangement.tracks, arrangement.clips, arrangement.loop] as const;
+function musicOf({ patterns, sequencer, arrangement, mixer }: ProjectState) {
+  return [patterns, sequencer.bpm, sequencer.volumes, arrangement.tracks, arrangement.clips, arrangement.loop, mixer] as const;
 }
 
 function sameReferences(a: ProjectState, b: ProjectState): boolean {
@@ -163,6 +163,7 @@ function withMusicOf(current: ProjectState, target: ProjectState): ProjectState 
       selectedIds: melody.id === current.openPatternIds.melody ? current.pianoRoll.selectedIds.filter((id) => noteIds.has(id)) : [],
     },
     arrangement: { ...current.arrangement, tracks, clips, loop, selectedIds: current.arrangement.selectedIds.filter((id) => clipIds.has(id)) },
+    mixer: target.mixer,
   };
 }
 

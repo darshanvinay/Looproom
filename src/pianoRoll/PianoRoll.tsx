@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type DragEvent, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type DragEvent, type PointerEvent, type ReactNode } from 'react';
 import { DEFAULT_ROOT_PITCH, isBlackKey, noteName, type Note } from '../engine';
 import {
   CELL_WIDTH,
@@ -105,6 +105,8 @@ interface PianoRollProps {
   onImportFiles?: (data: DataTransfer) => Promise<Sound | null>;
   /** The melody's imported sound is gone from the library. */
   soundMissing?: boolean;
+  /** Picks the melody's mixer channel. */
+  channel?: ReactNode;
 }
 
 export function PianoRoll({
@@ -119,6 +121,7 @@ export function PianoRoll({
   importedSounds = [],
   onImportFiles,
   soundMissing = false,
+  channel,
 }: PianoRollProps) {
   const { clip, selectedIds, instrument, snap } = state;
   const snapTo = (step: number) => Math.round(step / snap) * snap;
@@ -512,6 +515,7 @@ export function PianoRoll({
         instrument={instrument}
         importedSounds={importedSounds}
         missing={soundMissing}
+        channel={channel}
         error={soundError}
         onChoose={(sound) => void chooseSound(sound)}
         onChange={(next) => dispatch({ type: 'setInstrument', instrument: next })}

@@ -1,4 +1,5 @@
-import type { LoopRange, TrackMix, TrackSource } from '../engine';
+import type { LoopRange, TrackSource } from '../engine';
+import { channelIdOf } from '../mixer/mixerState';
 import { STEPS_PER_BAR } from '../pianoRoll/pianoRollState';
 
 /**
@@ -9,10 +10,14 @@ import { STEPS_PER_BAR } from '../pianoRoll/pianoRollState';
  * action either keeps that true or leaves the state unchanged.
  */
 
-export interface ArrangementTrack extends TrackMix {
+export interface ArrangementTrack {
   id: string;
   name: string;
   source: TrackSource;
+  /** Silences its clips. The mixer channel has a mute of its own. */
+  muted: boolean;
+  /** The mixer channel it plays through, or MASTER_ID. */
+  channelId: string;
 }
 
 /** A placement of a pattern on a track. It refers to the pattern by id and holds no notes. */
@@ -79,7 +84,9 @@ export type ArrangementAction =
   | { type: 'selectMany'; ids: readonly string[] }
   /** All of them where they are, or together at the first later place where the whole group fits. Selects them. */
   | { type: 'pasteClips'; clips: readonly ArrangementClip[] }
-  | { type: 'setTrackMix'; trackId: string; mix: Partial<TrackMix> }
+  | { type: 'setTrackMuted'; trackId: string; muted: boolean }
+  /** `projectReducer` checks that the channel exists: use its `route` action. */
+  | { type: 'setTrackChannel'; trackId: string; channelId: string }
   | { type: 'setLoopRange'; start: number; end: number }
   | { type: 'setLoopEnabled'; enabled: boolean }
   | { type: 'setCursor'; step: number }
@@ -105,8 +112,8 @@ export const MAX_TRACKS = 32;
 
 /** The tracks a project starts with. There is always one drum track; melody tracks can be added. */
 export const DEFAULT_TRACKS: readonly ArrangementTrack[] = [
-  { id: 'drums', name: 'Drums', source: 'drums', muted: false, soloed: false, volume: 1 },
-  { id: 'melody', name: 'Melody', source: 'melody', muted: false, soloed: false, volume: 1 },
+  { id: 'drums', name: 'Drums', source: 'drums', muted: false, channelId: channelIdOf('drums') },
+  { id: 'melody', name: 'Melody', source: 'melody', muted: false, channelId: channelIdOf('melody') },
 ];
 
 export function createInitialArrangement(): ArrangementState {
@@ -267,8 +274,7 @@ export function arrangementReducer(state: ArrangementState, action: ArrangementA
         name: nextTrackName(tracks),
         source: 'melody',
         muted: false,
-        soloed: false,
-        volume: 1,
+        channelId: channelIdOf(action.id),
       };
       return { ...state, tracks: [...tracks, track] };
     }
@@ -382,11 +388,13 @@ export function arrangementReducer(state: ArrangementState, action: ArrangementA
     }
     case 'selectMany':
       return { ...state, selectedIds: state.clips.filter((c) => action.ids.includes(c.id)).map((c) => c.id) };
-    case 'setTrackMix': {
-      const { mix } = action;
-      if (mix.volume !== undefined && !Number.isFinite(mix.volume)) return state;
-      const next = mix.volume === undefined ? mix : { ...mix, volume: clamp(mix.volume, 0, 1) };
-      return { ...state, tracks: state.tracks.map((t) => (t.id === action.trackId ? { ...t, ...next } : t)) };
+    case 'setTrackMuted': {
+      const { trackId, muted } = action;
+      return { ...state, tracks: state.tracks.map((t) => (t.id === trackId ? { ...t, muted } : t)) };
+    }
+    case 'setTrackChannel': {
+      const { trackId, channelId } = action;
+      return { ...state, tracks: state.tracks.map((t) => (t.id === trackId ? { ...t, channelId } : t)) };
     }
     case 'setLoopRange': {
       const start = clamp(Math.round(Math.min(action.start, action.end)), 0, MAX_STEPS - 1);

@@ -4,6 +4,10 @@ import { Instrument } from './instrument';
 import type { InstrumentConfig } from './instrumentConfig';
 import { Metronome } from './metronome';
 import { createEmptyClip, notesAtStep, type MelodyClip } from './melody';
+import type { Levels } from './mixer/meter';
+import { Mixer } from './mixer/mixer';
+import type { MixerConfig } from './mixer/mixerConfig';
+import { SourceOutput } from './mixer/sourceOutput';
 import { InstrumentPlayer } from './notePlayer';
 import { PlayheadTracker } from './playhead';
 import { instrumentsAtStep, type InstrumentId, type Pattern } from './pattern';
@@ -13,7 +17,6 @@ import { LookaheadScheduler } from './scheduler';
 import {
   advancePosition,
   covers,
-  effectiveGain,
   songEventsAtStep,
   songLength,
   type LoopRange,
@@ -21,7 +24,6 @@ import {
 } from './song';
 import { createDefaultTicker, type Ticker } from './ticker';
 import { clampBpm, secondsPerStep } from './timing';
-import { TrackBus } from './trackBus';
 import { VoiceSet } from './voices';
 import { waveformPeaks } from './waveform';
 
@@ -29,9 +31,8 @@ import { waveformPeaks } from './waveform';
  * The engine's public face. It wires the modules together and is the only
  * thing UI code should talk to:
  *
- *   Instrument voices ─> drums bus ──┐
- *   Synth voices ──────> track bus ──┼─> master GainNode -> context.destination
- *   Metronome clicks ────────────────┘
+ *   drums, melodies, recordings ─> SourceOutput ─> mixer channel ─> Master ─┐
+ *   metronome, sounds being tried ─────────────────────────────────────────┴─> context.destination
  *
  *   Ticker ──tick──> LookaheadScheduler ──onStep(step, time)──> AudioEngine
  *                      'pattern' mode:     ├─ pattern says which instruments hit
@@ -82,10 +83,10 @@ export type PlaybackMode = 'pattern' | 'song';
 
 /** What the engine keeps for each melody track in the song. */
 interface MelodyTrack {
-  bus: TrackBus;
   /** One for each instrument its clips use, by instrument id. */
-  players: Map<string, InstrumentPlayer>;
+  players: Map<string, { player: InstrumentPlayer; output: SourceOutput; channelId: string | undefined }>;
   recordings: AudioClipPlayer;
+  recordingsOutput: SourceOutput;
 }
 
 export class AudioEngine {
@@ -94,13 +95,14 @@ export class AudioEngine {
 
   private readonly contextManager: AudioContextManager;
   private readonly context: AudioContext;
-  private readonly master: GainNode;
+  private readonly mixer: Mixer;
   private readonly metronome: Metronome;
-  /** Sounds being auditioned. They skip the track buses, so a muted track doesn't silence them. */
+  /** Sounds being auditioned. They skip the mixer, so a muted channel doesn't silence them. */
   private readonly previews: VoiceSet;
-  private readonly drumsBus: TrackBus;
-  /** Plays the open melody in pattern mode, and previews. Not affected by any track's mix. */
+  /** Plays the open melody in pattern mode, and its piano keys. Muting a track doesn't affect it. */
   private readonly melodyPlayer: InstrumentPlayer;
+  private readonly melodyOutput: SourceOutput;
+  private melodyChannelId: string | undefined;
   /** For hearing an instrument before choosing it. Created on first use. */
   private auditionPlayer: InstrumentPlayer | null = null;
   private readonly melodyTracks = new Map<string, MelodyTrack>();
@@ -108,7 +110,7 @@ export class AudioEngine {
   private readonly heldKeys = new Map<number, symbol>();
   private readonly scheduler: LookaheadScheduler;
   private readonly ticker: Ticker;
-  private readonly instruments = new Map<InstrumentId, Instrument>();
+  private readonly instruments = new Map<InstrumentId, { instrument: Instrument; output: SourceOutput }>();
   private readonly playhead = new PlayheadTracker();
 
   private pattern: Pattern = { length: 16, tracks: {} };
@@ -141,14 +143,14 @@ export class AudioEngine {
     // Creating the context before a user gesture is allowed; it just starts
     // "suspended" (Chrome logs a warning). start() resumes it.
     this.context = this.contextManager.audioContext;
-    this.master = this.context.createGain();
-    this.master.connect(this.context.destination);
+    this.mixer = new Mixer(this.context, this.context.destination);
 
     this.samples = new SampleLibrary(this.context, undefined, options.readAsset);
-    this.previews = new VoiceSet(this.context, this.master);
-    this.metronome = new Metronome(this.context, this.master);
-    this.drumsBus = new TrackBus(this.context, this.master);
-    this.melodyPlayer = this.createPlayer(DEFAULT_INSTRUMENT, this.master);
+    this.previews = new VoiceSet(this.context, this.context.destination);
+    this.metronome = new Metronome(this.context, this.context.destination);
+    this.melodyOutput = new SourceOutput(this.context);
+    this.melodyPlayer = this.createPlayer(DEFAULT_INSTRUMENT, this.melodyOutput.input);
+    this.applyRouting();
 
     this.ticker = (options.createTicker ?? createDefaultTicker)();
     this.scheduler = new LookaheadScheduler({
@@ -190,20 +192,23 @@ export class AudioEngine {
    */
   async loadInstrument(id: InstrumentId, sampleUrl: string): Promise<void> {
     this.assertNotDisposed();
-    let instrument = this.instruments.get(id);
+    let instrument = this.instruments.get(id)?.instrument;
     if (!instrument) {
-      instrument = new Instrument(id, this.context, this.drumsBus.input);
-      this.instruments.set(id, instrument);
+      const output = new SourceOutput(this.context);
+      instrument = new Instrument(id, this.context, output.input);
+      this.instruments.set(id, { instrument, output });
+      this.applyRouting();
     }
     const buffer = await this.samples.load(sampleUrl);
     // The instrument may have been removed while we were loading.
-    if (this.instruments.get(id) === instrument) {
+    if (this.instruments.get(id)?.instrument === instrument) {
       instrument.buffer = buffer;
     }
   }
 
   removeInstrument(id: InstrumentId): void {
-    this.instruments.get(id)?.dispose();
+    this.instruments.get(id)?.instrument.dispose();
+    this.instruments.get(id)?.output.dispose();
     this.instruments.delete(id);
   }
 
@@ -287,6 +292,12 @@ export class AudioEngine {
     this.melodyPlayer.update(instrument);
   }
 
+  /** Choose the mixer channel for the open melody. The Master if left out. */
+  setMelodyChannel(channelId: string | undefined): void {
+    this.melodyChannelId = channelId;
+    this.applyRouting();
+  }
+
   /** Play one note right now (e.g. clicking a piano key). Also unlocks audio. */
   async previewNote(pitch: number, velocity = 100, durationSeconds = 0.25): Promise<void> {
     this.assertNotDisposed();
@@ -319,10 +330,28 @@ export class AudioEngine {
   async auditionInstrument(instrument: InstrumentConfig, pitch = 60, durationSeconds = 0.6): Promise<void> {
     this.assertNotDisposed();
     if (this.auditionPlayer) this.auditionPlayer.update(instrument);
-    else this.auditionPlayer = this.createPlayer(instrument, this.master);
+    else this.auditionPlayer = this.createPlayer(instrument, this.context.destination);
     this.auditionPlayer.notes.stopAll();
     await this.contextManager.resume();
     this.auditionPlayer.notes.play(pitch, 100, this.context.currentTime, durationSeconds);
+  }
+
+  // ── Mixer ───────────────────────────────────────────────────────────
+
+  /** Replace the mixer's settings. Takes effect right away, in both modes. */
+  setMixer(config: MixerConfig): void {
+    this.mixer.update(config);
+    this.applyRouting();
+  }
+
+  /** Measure channel levels until the returned function is called. */
+  watchLevels(): () => void {
+    return this.mixer.watchLevels();
+  }
+
+  /** The level of a channel, or of MASTER_ID, now. Null if it doesn't exist or nobody is watching. */
+  levelsOf(channelId: string): Levels | null {
+    return this.mixer.levelsOf(channelId);
   }
 
   // ── Song (arrangement) ──────────────────────────────────────────────
@@ -336,19 +365,19 @@ export class AudioEngine {
     if (mode === this.mode) return;
     this.stop();
     this.mode = mode;
-    this.applyMix();
+    this.applyRouting();
   }
 
   /**
    * Replace the song. Clip changes take effect from the next scheduled step;
-   * mute, solo and volume right away.
+   * mute and routing right away.
    */
   setSong(song: Song): void {
     this.song = song;
     this.songEnd = songLength(song);
     this.syncMelodyTracks();
     this.prepareRecordings();
-    this.applyMix();
+    this.applyRouting();
   }
 
   /** Repeat a range of the song, or pass null to play through. */
@@ -443,7 +472,7 @@ export class AudioEngine {
     this.transportGeneration++;
     this.scheduler.stop();
     this.playhead.clear();
-    for (const instrument of this.instruments.values()) instrument.stopAll();
+    for (const { instrument } of this.instruments.values()) instrument.stopAll();
     this.heldKeys.clear();
     for (const { notes } of this.players()) notes.stopAll();
     for (const { recordings } of this.melodyTracks.values()) recordings.stopAll();
@@ -457,18 +486,18 @@ export class AudioEngine {
     this.stop();
     this.disposed = true;
     this.ticker.dispose();
-    for (const instrument of this.instruments.values()) instrument.dispose();
+    for (const { instrument, output } of this.instruments.values()) {
+      instrument.dispose();
+      output.dispose();
+    }
     this.instruments.clear();
     this.metronome.dispose();
     for (const { notes } of this.players()) notes.dispose();
-    for (const { bus, recordings } of this.melodyTracks.values()) {
-      recordings.dispose();
-      bus.dispose();
-    }
+    for (const track of this.melodyTracks.values()) disposeTrack(track);
     this.melodyTracks.clear();
-    this.drumsBus.dispose();
+    this.melodyOutput.dispose();
     this.endListeners.clear();
-    this.master.disconnect();
+    this.mixer.dispose();
     this.samples.clear();
     await this.contextManager.close();
   }
@@ -501,11 +530,11 @@ export class AudioEngine {
     }
     this.playhead.record(position, time);
     const { hits, notes } = songEventsAtStep(this.song, position, looping ? this.loop!.end : Infinity);
-    for (const id of hits) this.instruments.get(id)?.trigger(time);
+    for (const id of hits) this.instruments.get(id)?.instrument.trigger(time);
     this.playRecordings(position, time, jumped);
     const stepSeconds = secondsPerStep(this.currentBpm, this.stepsPerBeat);
     for (const { trackId, instrumentId, note, offset, duration } of notes) {
-      const player = this.melodyTracks.get(trackId)?.players.get(instrumentId);
+      const player = this.melodyTracks.get(trackId)?.players.get(instrumentId)?.player;
       player?.notes.play(note.pitch, note.velocity, time + offset * stepSeconds, duration * stepSeconds);
     }
     this.metronome.onStep(position, time, this.stepsPerBeat);
@@ -542,56 +571,77 @@ export class AudioEngine {
   private *players(): Iterable<InstrumentPlayer> {
     yield this.melodyPlayer;
     if (this.auditionPlayer) yield this.auditionPlayer;
-    for (const { players } of this.melodyTracks.values()) yield* players.values();
+    for (const { players } of this.melodyTracks.values()) for (const { player } of players.values()) yield player;
   }
 
-  /** Give every melody track in the song a bus and the instruments its clips use, and drop those of removed tracks. */
+  /** Give every melody track in the song the instruments its clips use, and drop those of removed tracks. */
   private syncMelodyTracks(): void {
     const tracks = this.song.tracks.filter((t) => t.source === 'melody');
-    for (const [id, { bus, players, recordings }] of this.melodyTracks) {
+    for (const [id, track] of this.melodyTracks) {
       if (tracks.some((t) => t.id === id)) continue;
-      for (const { notes } of players.values()) notes.dispose();
-      recordings.dispose();
-      bus.dispose();
+      disposeTrack(track);
       this.melodyTracks.delete(id);
     }
     for (const { id, clips } of tracks) {
       let track = this.melodyTracks.get(id);
       if (!track) {
-        const bus = new TrackBus(this.context, this.master);
-        const recordings = new AudioClipPlayer(this.context, bus.input, (sample) => this.samples.load(sample));
-        track = { bus, players: new Map(), recordings };
+        const recordingsOutput = new SourceOutput(this.context);
+        const recordings = new AudioClipPlayer(this.context, recordingsOutput.input, (sample) => this.samples.load(sample));
+        track = { players: new Map(), recordings, recordingsOutput };
         this.melodyTracks.set(id, track);
       }
-      const { bus, players } = track;
-      const used = new Map(clips.map((c) => [c.instrument.id, c.instrument]));
-      for (const [instrumentId, instrument] of used) {
-        const player = players.get(instrumentId);
-        if (player) player.update(instrument);
-        else players.set(instrumentId, this.createPlayer(instrument, bus.input));
+      const { players } = track;
+      const used = new Map(clips.map((c) => [c.instrument.id, c]));
+      for (const [instrumentId, { instrument, channelId }] of used) {
+        const existing = players.get(instrumentId);
+        if (existing) {
+          existing.player.update(instrument);
+          existing.channelId = channelId;
+          continue;
+        }
+        const output = new SourceOutput(this.context);
+        players.set(instrumentId, { player: this.createPlayer(instrument, output.input), output, channelId });
       }
       // While playing, moving a clip away mustn't cut off its last notes, so leave this for later.
       if (this.isPlaying) continue;
-      for (const [instrumentId, { notes }] of players) {
+      for (const [instrumentId, { player, output }] of players) {
         if (used.has(instrumentId)) continue;
-        notes.dispose();
+        player.notes.dispose();
+        output.dispose();
         players.delete(instrumentId);
       }
     }
   }
 
-  /** Track mute/solo/volume belong to the arrangement; pattern mode bypasses them. */
-  private applyMix(): void {
-    const { tracks } = this.song;
-    const drums = this.mode === 'song' ? tracks.find((t) => t.source === 'drums') : undefined;
-    this.drumsBus.setGain(drums ? effectiveGain(drums, tracks) : 1);
-    for (const track of tracks) this.melodyTracks.get(track.id)?.bus.setGain(effectiveGain(track, tracks));
+  /**
+   * Plug every source into its mixer channel. Called after anything that could
+   * change one; sources that are already in the right place aren't touched.
+   * A track's mute belongs to the playlist, so pattern mode ignores it.
+   */
+  private applyRouting(): void {
+    const drums = this.song.tracks.find((t) => t.source === 'drums');
+    const drumsOpen = this.mode === 'pattern' || !drums?.muted;
+    for (const [id, { output }] of this.instruments) {
+      output.routeTo(this.mixer.inputOf(drums?.routes?.[id] ?? drums?.channelId));
+      output.setOpen(drumsOpen);
+    }
+    this.melodyOutput.routeTo(this.mixer.inputOf(this.melodyChannelId));
+    for (const { id, channelId, muted } of this.song.tracks) {
+      const track = this.melodyTracks.get(id);
+      if (!track) continue;
+      track.recordingsOutput.routeTo(this.mixer.inputOf(channelId));
+      track.recordingsOutput.setOpen(!muted);
+      for (const { output, channelId: own } of track.players.values()) {
+        output.routeTo(this.mixer.inputOf(own ?? channelId));
+        output.setOpen(!muted);
+      }
+    }
   }
 
   private handlePatternStep(step: number, time: number): void {
     this.playhead.record(step, time);
     for (const id of instrumentsAtStep(this.pattern, step)) {
-      this.instruments.get(id)?.trigger(time);
+      this.instruments.get(id)?.instrument.trigger(time);
     }
     const notes = notesAtStep(this.melody, step);
     if (notes.length > 0) {
@@ -604,7 +654,7 @@ export class AudioEngine {
   }
 
   private requireInstrument(id: InstrumentId): Instrument {
-    const instrument = this.instruments.get(id);
+    const instrument = this.instruments.get(id)?.instrument;
     if (!instrument) throw new Error(`Unknown instrument "${id}"`);
     return instrument;
   }
@@ -612,4 +662,13 @@ export class AudioEngine {
   private assertNotDisposed(): void {
     if (this.disposed) throw new Error('AudioEngine has been disposed.');
   }
+}
+
+function disposeTrack({ players, recordings, recordingsOutput }: MelodyTrack): void {
+  for (const { player, output } of players.values()) {
+    player.notes.dispose();
+    output.dispose();
+  }
+  recordings.dispose();
+  recordingsOutput.dispose();
 }

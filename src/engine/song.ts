@@ -26,16 +26,11 @@ export interface SongClip<Content> {
   content: Content;
 }
 
-export interface TrackMix {
-  muted: boolean;
-  soloed: boolean;
-  /** Linear, 0..1. */
-  volume: number;
-}
-
 /** A melody and the instrument that plays it. */
 export interface MelodySongClip extends SongClip<MelodyClip> {
   instrument: InstrumentConfig;
+  /** The mixer channel of this melody, if it doesn't use its track's. */
+  channelId?: string;
 }
 
 /** A recording on the timeline. It plays once, and is cut at the end of the clip. */
@@ -49,13 +44,26 @@ export interface AudioSongClip {
   sample: string;
 }
 
+interface SongTrackBase {
+  id: string;
+  /** Its clips are silent, whichever mixer channels they go to. */
+  muted: boolean;
+  /** The mixer channel it plays through. The Master if left out. */
+  channelId?: string;
+}
+
 /**
- * There can be any number of melody tracks: each has its own volume bus and
- * its own copy of the instruments its clips use. The drum instruments share one bus, so there is at most one drum track.
+ * There can be any number of melody tracks: each has its own copy of the
+ * instruments its clips use. The drum sounds exist once, so there is at most one drum track.
  */
-export type SongTrack = TrackMix & { id: string } &
+export type SongTrack = SongTrackBase &
   (
-    | { source: 'drums'; clips: readonly SongClip<Pattern>[] }
+    | {
+        source: 'drums';
+        clips: readonly SongClip<Pattern>[];
+        /** Mixer channels of the drum sounds that don't use the track's. */
+        routes?: Readonly<Record<InstrumentId, string>>;
+      }
     | { source: 'melody'; clips: readonly MelodySongClip[]; recordings?: readonly AudioSongClip[] }
   );
 
@@ -77,13 +85,6 @@ export function songLength(song: Song): number {
     if (track.source === 'melody') for (const r of track.recordings ?? []) end = Math.max(end, r.start + r.length);
   }
   return end;
-}
-
-/** Mute wins over solo; a solo anywhere silences every track that isn't soloed. */
-export function effectiveGain(track: TrackMix, tracks: readonly TrackMix[]): number {
-  if (track.muted) return 0;
-  if (!track.soloed && tracks.some((t) => t.soloed)) return 0;
-  return track.volume;
 }
 
 /**
