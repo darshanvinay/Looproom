@@ -1,7 +1,7 @@
 import type { AssetMetadata } from '../assets/asset';
 import {
   DEFAULT_PRESET,
-  SYNTH_PRESETS,
+  presetById,
   assetIdOf,
   createSamplerSettings,
   type InstrumentConfig,
@@ -33,7 +33,7 @@ export function withSound({ id, volume }: InstrumentConfig, sound: Sound): Instr
   if (sound.kind === 'sample') {
     return { id, volume, name: sound.name, type: 'sampler', settings: createSamplerSettings(sound.url) };
   }
-  const preset = SYNTH_PRESETS.find((p) => p.id === sound.id) ?? DEFAULT_PRESET;
+  const preset = presetById(sound.id) ?? DEFAULT_PRESET;
   return { ...createInstrument(id, preset), volume };
 }
 

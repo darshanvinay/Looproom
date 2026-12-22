@@ -1,6 +1,7 @@
 import type { InstrumentConfig } from './instrumentConfig';
 import { Sampler } from './sampler';
 import { Synth } from './synth';
+import type { ToneBank } from './tones/toneBank';
 
 /**
  * The running side of an instrument: turns notes into sound. `Synth` and
@@ -16,6 +17,8 @@ export interface NotePlayer {
   /** See NoteVoices.retime. */
   retime(pivot: number, ratio: number): void;
   stopAll(): void;
+  /** Cut off what its own effects still sound, such as reverb. Players without any leave this out. */
+  silence?(): void;
   dispose(): void;
 }
 
@@ -34,6 +37,7 @@ export class InstrumentPlayer {
     private readonly destination: AudioNode,
     config: InstrumentConfig,
     private readonly loadSample: SampleLoader,
+    private readonly tones: ToneBank,
   ) {
     this.config = config;
     this.player = this.create(config);
@@ -46,7 +50,7 @@ export class InstrumentPlayer {
   update(config: InstrumentConfig): void {
     if (config === this.config) return;
     this.config = config;
-    if (config.type === 'synth' && this.player instanceof Synth) this.player.settings = config.settings;
+    if (config.type === 'synth' && this.player instanceof Synth) this.player.setSettings(config.settings);
     else if (config.type === 'sampler' && this.player instanceof Sampler) this.player.setSettings(config.settings);
     else {
       this.player.dispose();
@@ -69,7 +73,7 @@ export class InstrumentPlayer {
   private create(config: InstrumentConfig): Synth | Sampler {
     const player =
       config.type === 'synth'
-        ? new Synth(this.context, this.destination, config.settings)
+        ? new Synth(this.context, this.destination, config.settings, this.tones)
         : new Sampler(this.context, this.destination, config.settings, this.loadSample);
     player.setVolume(config.volume);
     return player;

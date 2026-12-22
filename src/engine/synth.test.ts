@@ -104,16 +104,66 @@ describe('Synth', () => {
   });
 
   it('plays every oscillator of a preset together and cleans all of them up', () => {
-    for (const { settings } of SYNTH_PRESETS) {
-      const { context, synth } = setup(settings);
+    // Every kind of part: plain, unison, FM, tremolo and noise, tones that ring out and tones that are held.
+    for (const id of ['lead', 'supersaw', 'digital-keys', 'lofi-keys', 'trap-bell', 'choir-aah', 'grand-piano']) {
+      const { context, synth } = setup(SYNTH_PRESETS.find((p) => p.id === id)!.settings);
+      const before = { nodes: context.nodes.length, sources: context.sources.length, oscillators: context.oscillators.length };
       synth.play(60, 127, 1, 0.5);
-      expect(context.oscillators.map((o) => o.type)).toEqual(settings.oscillators.map((o) => o.waveform));
-      expect(new Set(context.oscillators.map((o) => `${o.startTime} ${o.stopTime}`)).size).toBe(1);
-      context.oscillators[0]!.finish();
+      const parts = context.nodes.slice(0).filter((n) => n.isConnected).length;
+      const voices = [...context.oscillators.slice(before.oscillators), ...context.sources.slice(before.sources)];
+      expect(voices.length).toBeGreaterThan(0);
+      expect(new Set(voices.map((v) => v.stopTime)).size).toBe(1);
+      for (const v of voices) expect(v.startTime! - 1).toBeLessThan(0.01); // copies start a little apart
+      const [first] = voices.filter((v) => v.onended);
+      first!.finish();
       expect(synth.activeVoiceCount).toBe(0);
-      expect(context.oscillators.some((o) => o.isConnected)).toBe(false);
-      expect(context.gains.slice(1).some((g) => g.isConnected)).toBe(false);
+      expect(voices.some((v) => v.isConnected)).toBe(false);
+      // Only what the notes share is left: the volume and the instrument's effects.
+      expect(context.nodes.filter((n) => n.isConnected).length).toBeLessThan(parts);
+      synth.dispose();
+      expect(context.nodes.filter((n) => n.isConnected)).toEqual([]);
     }
+  });
+
+  it('keeps a held layer sounding after a layer that rings out has ended', () => {
+    const { context, synth } = setup(SYNTH_PRESETS.find((p) => p.id === 'trap-bell')!.settings);
+    synth.noteOn(60, 100, 0);
+    context.sources.forEach((s) => s.finish());
+    expect(synth.activeVoiceCount).toBe(1);
+  });
+
+  it('plays one note at a time when set to, sliding between notes that touch', () => {
+    const { context, synth } = setup({ ...DEFAULT_PRESET.settings, mono: { glide: 0.1 } });
+    const pitchAt = (i: number) => context.oscillators[i]!.frequency.events.map((e) => ('value' in e ? Math.round(e.value) : null));
+    synth.play(57, 100, 0, 1);
+    synth.play(69, 100, 1, 1); // touches the first
+    expect(pitchAt(1)).toEqual([220, 440]);
+    expect(context.oscillators[0]!.stopTime).toBeLessThan(1.05);
+    synth.play(57, 100, 5, 1); // a new phrase
+    expect(pitchAt(2)).toEqual([220]);
+    synth.noteOn(60, 100, 7);
+    synth.noteOff(60, 8);
+    expect(context.oscillators.every((o) => o.stopTime !== null)).toBe(true);
+  });
+
+  it('applies its gain on top of the volume', () => {
+    const { context, synth } = setup({ ...DEFAULT_PRESET.settings, gain: 0.5 });
+    synth.setVolume(0.8);
+    expect(synth.getVolume()).toBe(0.8);
+    expect(context.gains[0]!.gain.value).toBeCloseTo(0.4);
+    synth.setSettings({ ...DEFAULT_PRESET.settings, gain: 2 });
+    expect(context.gains[0]!.gain.value).toBeCloseTo(1.6);
+  });
+
+  it('makes only the effects that are turned up, and keeps them once made', () => {
+    const { context, synth } = setup();
+    expect(context.convolvers).toHaveLength(0);
+    synth.setSettings({ ...DEFAULT_PRESET.settings, reverb: 0.4 });
+    expect([context.convolvers.length, context.delays.length, context.shapers.length]).toEqual([1, 0, 0]);
+    synth.setSettings({ ...DEFAULT_PRESET.settings, chorus: 0.4, drive: 0.2 });
+    expect([context.convolvers.length, context.delays.length, context.shapers.length]).toEqual([1, 2, 2]);
+    synth.dispose();
+    expect(context.nodes.filter((n) => n.isConnected)).toEqual([]);
   });
 
   it('balances oscillators to one level and transposes them', () => {

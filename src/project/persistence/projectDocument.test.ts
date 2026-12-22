@@ -1,6 +1,6 @@
 import { NOTE_SNAP_OPTIONS } from '../../pianoRoll/pianoRollState';
 import { describe, expect, it } from 'vitest';
-import { EFFECT_TYPES, SYNTH_PRESETS } from '../../engine';
+import { DEFAULT_PRESET, EFFECT_TYPES, SYNTH_PRESETS } from '../../engine';
 import { effectsOf } from '../../mixer/mixerState';
 import { createInstrument, withSound } from '../../sounds/sound';
 import { createInitialProject, projectReducer, type ProjectAction, type ProjectState } from '../projectState';
@@ -229,6 +229,21 @@ function toVersion3(doc: any) {
   delete doc.mixer;
 }
 
+describe('version 4', () => {
+  it('opens as it was, since version 5 only adds settings', () => {
+    expect(load(edited((d) => (d.version = 4)))).toEqual(load(serializeProject(song)));
+  });
+});
+
+it('keeps every built-in instrument exactly', () => {
+  for (const { id } of SYNTH_PRESETS) {
+    const project = run([pianoRoll({ type: 'setInstrument', instrument: withSound(createInstrument('x'), { kind: 'preset', id }) })]);
+    // The limits didn't have to correct anything in it either.
+    expect(project.pianoRoll.instrument).toMatchObject({ settings: SYNTH_PRESETS.find((p) => p.id === id)!.settings });
+    expect(load(serializeProject(project)).pianoRoll.instrument).toEqual(project.pianoRoll.instrument);
+  }
+});
+
 describe('version 3', () => {
   it('gives each track a channel with its volume and solo, and keeps its mute', () => {
     const { mixer: loaded, arrangement: a, patterns } = load(edited((d) => {
@@ -293,6 +308,7 @@ describe('invalid data', () => {
     ['a note past the end of its melody', (d) => (d.patterns[1].content.notes[0].duration = 999)],
     ['a note off the keyboard', (d) => (d.patterns[1].content.notes[0].pitch = 127)],
     ['a melody without an instrument', (d) => delete d.patterns[1].instrument],
+    ['an instrument with a tone this version does not know', (d) => (d.patterns[1].instrument = { ...withSound(createInstrument('x'), { kind: 'preset', id: 'grand-piano' }), settings: { ...DEFAULT_PRESET.settings, tones: [{ id: 'theremin', transpose: 0, level: 1 }] } })],
     ['an unknown kind of instrument', (d) => (d.patterns[1].instrument.type = 'soundfont')],
     ['a root note off the MIDI range', (d) => (d.patterns[1].instrument.settings.zones[0].rootPitch = 128)],
     ['an attack of zero', (d) => (d.patterns[1].instrument.settings.attack = 0)],

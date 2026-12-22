@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
-import { INSTRUMENT_LIMITS, SYNTH_PRESETS, noteName, type InstrumentConfig } from '../engine';
+import { INSTRUMENT_LIMITS, PRESET_GROUPS, SYNTH_PRESETS, noteName, presetById, type InstrumentConfig } from '../engine';
 import { INSTRUMENTS } from '../sequencer/instruments';
 import type { Sound } from '../sounds/sound';
 import { Dial, SoundPanel } from '../ui/SoundPanel';
-import { FOCUS, LCD } from '../ui/styles';
+import { FOCUS, LCD, RAISED } from '../ui/styles';
 
 /** An imported sound that can be chosen. */
 export interface SampleChoice {
@@ -34,7 +34,7 @@ export function InstrumentPanel({ instrument, importedSounds, missing, error, ch
   const value = instrument.type === 'synth' ? `preset:${instrument.presetId}` : `sample:${sampleUrl}`;
   const listed =
     instrument.type === 'synth'
-      ? SYNTH_PRESETS.some((p) => p.id === instrument.presetId)
+      ? presetById(instrument.presetId) !== undefined
       : samples.some((s) => s.choices.some((c) => c.url === sampleUrl));
 
   const choose = (next: string) => {
@@ -44,38 +44,59 @@ export function InstrumentPanel({ instrument, importedSounds, missing, error, ch
     if (choice) onChoose({ kind: 'sample', ...choice });
   };
 
+  /** The built-in instruments in the order of the list, for stepping through them. */
+  const step = (by: number) => {
+    const order = PRESET_GROUPS.flatMap((group) => SYNTH_PRESETS.filter((p) => p.group === group));
+    const at = instrument.type === 'synth' ? order.findIndex((p) => p.id === instrument.presetId) : -1;
+    const next = at < 0 ? (by > 0 ? 0 : order.length - 1) : (at + by + order.length) % order.length;
+    onChoose({ kind: 'preset', id: order[next]!.id });
+  };
+  const stepButton = (by: number, label: string, sign: string) => (
+    <button type="button" aria-label={label} title={label} onClick={() => step(by)} className={`h-7 flex-1 ${RAISED} ${FOCUS}`}>
+      {sign}
+    </button>
+  );
+
   return (
     <SoundPanel
       name="Melody"
       colorClass="bg-melody"
       sound={
-        <select
-          aria-label="Melody sound"
-          value={value}
-          onChange={(e) => choose(e.target.value)}
-          className={`h-8 w-full truncate px-1.5 ${LCD} ${FOCUS}`}
-        >
-          {!listed && <option value={value}>{instrument.name}</option>}
-          <optgroup label="Instruments">
-            {SYNTH_PRESETS.map(({ id, name }) => (
-              <option key={id} value={`preset:${id}`}>
-                {name}
-              </option>
+        <>
+          <select
+            aria-label="Melody sound"
+            value={value}
+            onChange={(e) => choose(e.target.value)}
+            className={`h-8 w-full truncate px-1.5 ${LCD} ${FOCUS}`}
+          >
+            {!listed && <option value={value}>{instrument.name}</option>}
+            {PRESET_GROUPS.map((group) => (
+              <optgroup key={group} label={group}>
+                {SYNTH_PRESETS.filter((p) => p.group === group).map(({ id, name }) => (
+                  <option key={id} value={`preset:${id}`}>
+                    {name}
+                  </option>
+                ))}
+              </optgroup>
             ))}
-          </optgroup>
-          {samples.map(
-            ({ label, choices }) =>
-              choices.length > 0 && (
-                <optgroup key={label} label={label}>
-                  {choices.map((c) => (
-                    <option key={c.url} value={`sample:${c.url}`}>
-                      {c.name}
-                    </option>
-                  ))}
-                </optgroup>
-              ),
-          )}
-        </select>
+            {samples.map(
+              ({ label, choices }) =>
+                choices.length > 0 && (
+                  <optgroup key={label} label={label}>
+                    {choices.map((c) => (
+                      <option key={c.url} value={`sample:${c.url}`}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ),
+            )}
+          </select>
+          <div className="mt-1.5 flex gap-1.5">
+            {stepButton(-1, 'Previous instrument', '‹')}
+            {stepButton(1, 'Next instrument', '›')}
+          </div>
+        </>
       }
       message={
         error ?? (missing ? `"${instrument.name}" is missing, so this melody is silent. Import the file again or pick another sound.` : null)
@@ -103,20 +124,24 @@ type Of<Type extends InstrumentConfig['type']> = {
 function SynthDials({ instrument, onChange }: Of<'synth'>) {
   const { settings } = instrument;
   const { envelope, brightness } = settings;
+  const set = (change: Partial<typeof settings>) => onChange({ ...instrument, settings: { ...settings, ...change } });
   const setEnvelope = (change: Partial<typeof envelope>) =>
-    onChange({ ...instrument, settings: { ...settings, envelope: { ...envelope, ...change } } });
+    set({ envelope: { ...envelope, ...change } });
   const [darkest, brightest] = INSTRUMENT_LIMITS.brightness;
   return (
     <>
       <Dial
         label="Bright"
         value={(brightness - darkest) / (brightest - darkest)}
-        onChange={(v) => onChange({ ...instrument, settings: { ...settings, brightness: darkest + v * (brightest - darkest) } })}
+        onChange={(v) => set({ brightness: darkest + v * (brightest - darkest) })}
       />
       <TimeDial label="Attack" seconds={envelope.attack} onChange={(attack) => setEnvelope({ attack })} />
       <TimeDial label="Decay" seconds={envelope.decay} onChange={(decay) => setEnvelope({ decay })} />
       <Dial label="Sustain" value={envelope.sustain} onChange={(sustain) => setEnvelope({ sustain })} />
       <TimeDial label="Release" seconds={envelope.release} onChange={(release) => setEnvelope({ release })} />
+      <Dial label="Drive" value={settings.drive ?? 0} onChange={(drive) => set({ drive })} />
+      <Dial label="Chorus" value={settings.chorus ?? 0} onChange={(chorus) => set({ chorus })} />
+      <Dial label="Reverb" value={settings.reverb ?? 0} onChange={(reverb) => set({ reverb })} />
     </>
   );
 }

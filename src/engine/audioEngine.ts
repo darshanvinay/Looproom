@@ -12,6 +12,7 @@ import { InstrumentPlayer } from './notePlayer';
 import { PlayheadTracker } from './playhead';
 import { instrumentsAtStep, type InstrumentId, type Pattern } from './pattern';
 import { DEFAULT_PRESET } from './presets';
+import { ToneBank } from './tones/toneBank';
 import { SampleLibrary, type AssetReader } from './sampleLibrary';
 import { LookaheadScheduler } from './scheduler';
 import {
@@ -92,6 +93,7 @@ interface MelodyTrack {
 export class AudioEngine {
   readonly stepsPerBeat: number;
   readonly samples: SampleLibrary;
+  private readonly tones: ToneBank;
 
   private readonly contextManager: AudioContextManager;
   private readonly context: AudioContext;
@@ -145,6 +147,7 @@ export class AudioEngine {
     this.context = this.contextManager.audioContext;
     this.mixer = new Mixer(this.context, this.context.destination, this.currentBpm);
 
+    this.tones = new ToneBank(this.context);
     this.samples = new SampleLibrary(this.context, undefined, options.readAsset);
     this.previews = new VoiceSet(this.context, this.context.destination);
     this.metronome = new Metronome(this.context, this.context.destination);
@@ -326,14 +329,17 @@ export class AudioEngine {
     this.melodyPlayer.notes.noteOff(pitch, this.context.currentTime);
   }
 
-  /** Play one note of an instrument that isn't in use, e.g. a preset in a list. Also unlocks audio. */
-  async auditionInstrument(instrument: InstrumentConfig, pitch = 60, durationSeconds = 0.6): Promise<void> {
+  /** Play an instrument that isn't in use, e.g. a preset in a list. A new one replaces the last. Also unlocks audio. */
+  async auditionInstrument(instrument: InstrumentConfig, pitches: readonly number[] = [60], durationSeconds = 0.6): Promise<void> {
     this.assertNotDisposed();
     if (this.auditionPlayer) this.auditionPlayer.update(instrument);
     else this.auditionPlayer = this.createPlayer(instrument, this.context.destination);
     this.auditionPlayer.notes.stopAll();
+    this.auditionPlayer.notes.silence?.();
     await this.contextManager.resume();
-    this.auditionPlayer.notes.play(pitch, 100, this.context.currentTime, durationSeconds);
+    // Its effects may be new, and need a moment before they pass sound on cleanly.
+    const when = this.context.currentTime + 0.03;
+    for (const pitch of pitches) this.auditionPlayer.notes.play(pitch, 100, when, durationSeconds);
   }
 
   // ── Mixer ───────────────────────────────────────────────────────────
@@ -362,6 +368,7 @@ export class AudioEngine {
   /** Cut off echoes and reverb. stop() lets them ring out. */
   silenceEffects(): void {
     this.mixer.silence();
+    for (const { notes } of this.players()) notes.silence?.();
   }
 
   // ── Song (arrangement) ──────────────────────────────────────────────
@@ -510,6 +517,7 @@ export class AudioEngine {
     this.endListeners.clear();
     this.mixer.dispose();
     this.samples.clear();
+    this.tones.dispose();
     await this.contextManager.close();
   }
 
@@ -576,7 +584,7 @@ export class AudioEngine {
   }
 
   private createPlayer(instrument: InstrumentConfig, destination: AudioNode): InstrumentPlayer {
-    return new InstrumentPlayer(this.context, destination, instrument, (sample) => this.samples.load(sample));
+    return new InstrumentPlayer(this.context, destination, instrument, (sample) => this.samples.load(sample), this.tones);
   }
 
   private *players(): Iterable<InstrumentPlayer> {

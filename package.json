@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "generate:samples": "node scripts/generate-samples.mjs"
+    "generate:samples": "node scripts/generate-samples.mjs",
+    "measure:instruments": "MEASURE=1 vitest run src/engine/instruments.audio.test.ts"
   },
   "dependencies": {
     "@fontsource/barlow": "^5.3.1",

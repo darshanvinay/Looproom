@@ -427,6 +427,21 @@ describe('melody sound', () => {
     expect(engine.instrument).toMatchObject({ settings: { oscillators, envelope: { sustain: 0.2, attack: 0.5 } } });
   });
 
+  it('steps through the instruments, group by group', () => {
+    const next = () => fireEvent.click(screen.getByRole('button', { name: 'Next instrument' }));
+    const list = screen.getByLabelText<HTMLSelectElement>('Melody sound');
+    fireEvent.change(list, { target: { value: 'preset:grand-piano' } });
+    next();
+    expect(engine.instrument).toMatchObject({ name: 'Felt Piano' });
+    fireEvent.click(screen.getByRole('button', { name: 'Previous instrument' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Previous instrument' }));
+    expect(engine.instrument).toMatchObject({ name: 'Slow Machine' }); // round to the last
+    next();
+    expect(engine.instrument).toMatchObject({ name: 'Grand Piano' });
+    fireEvent.change(screen.getByRole('slider', { name: 'Reverb' }), { target: { value: '0.6' } });
+    expect(engine.instrument).toMatchObject({ settings: { reverb: 0.6, tones: [{ id: 'grand' }] } });
+  });
+
   it('can use a built-in sample from the list', async () => {
     const list = screen.getByLabelText('Melody sound');
     await act(async () => void fireEvent.change(list, { target: { value: 'sample:/samples/808.wav' } }));

@@ -30,6 +30,9 @@ export class FakeParam {
   linearRampToValueAtTime(value: number, time: number): void {
     this.events.push({ type: 'ramp', value, time });
   }
+  exponentialRampToValueAtTime(value: number, time: number): void {
+    this.events.push({ type: 'ramp', value, time });
+  }
 }
 
 export class FakeNode {
@@ -87,7 +90,9 @@ export class FakeAnalyser extends FakeNode {
 
 export class FakeBufferSource extends FakeNode {
   buffer: unknown = null;
+  loop = false;
   readonly playbackRate = new FakeParam();
+  readonly detune = new FakeParam();
   onended: (() => void) | null = null;
   startTime: number | null = null;
   /** Where in the buffer it started, in seconds. */
@@ -117,6 +122,7 @@ export class FakeBufferSource extends FakeNode {
 export class FakeOscillator extends FakeNode {
   type = 'sine';
   readonly frequency = new FakeParam();
+  readonly detune = new FakeParam();
   onended: (() => void) | null = null;
   startTime: number | null = null;
   /** Last stop time requested (stop() may be called more than once). */
@@ -138,6 +144,7 @@ export class FakeOscillator extends FakeNode {
 export class FakeBiquad extends FakeNode {
   type = 'lowpass';
   readonly frequency = new FakeParam();
+  readonly detune = new FakeParam();
   readonly Q = new FakeParam();
   readonly gain = new FakeParam();
 }

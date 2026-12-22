@@ -4,12 +4,12 @@ import { TRACK_STYLES } from '../arrangement/trackStyles';
 import type { AssetMetadata } from '../assets/asset';
 import { filesFromDrop } from '../assets/importFiles';
 import type { Assets } from '../assets/useAssets';
-import { SYNTH_PRESETS, type SynthPreset } from '../engine';
+import { PRESET_GROUPS, SYNTH_PRESETS, type SynthPreset } from '../engine';
 import { dragSound } from '../sounds/sound';
 import { INSTRUMENTS } from '../sequencer/instruments';
 import { isFileDrag } from '../ui/pointer';
 import { FOCUS } from '../ui/styles';
-import { Folder, ROW } from './BrowserFolder';
+import { Folder, NESTED_ROW, ROW } from './BrowserFolder';
 import { ImportedSounds, type PreviewState } from './ImportedSounds';
 import { trackSourceOf, type LibraryPattern } from './projectState';
 
@@ -84,7 +84,8 @@ export function Browser({
 
   const matches = (name: string) => name.toLowerCase().includes(search.trim().toLowerCase());
   const shownPatterns = patterns.filter((p) => matches(p.name));
-  const shownPresets = SYNTH_PRESETS.filter((p) => matches(p.name));
+  // "bass" finds the group as well as every name with bass in it.
+  const shownPresets = SYNTH_PRESETS.filter((p) => matches(p.name) || matches(p.group));
   const shownDrums = INSTRUMENTS.filter((i) => matches(i.label));
 
   return (
@@ -143,19 +144,28 @@ export function Browser({
           ))}
         </Folder>
         <Folder name="Instruments" count={shownPresets.length}>
-          {shownPresets.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              draggable
-              className={ROW}
-              title={`Hear ${preset.name}, or drag it onto the playlist or piano roll`}
-              onDragStart={(e) => dragSound(e.dataTransfer, { kind: 'preset', id: preset.id })}
-              onClick={() => onPreviewPreset(preset)}
-            >
-              <span className="truncate">{preset.name}</span>
-            </button>
-          ))}
+          {PRESET_GROUPS.map((group) => {
+            const presets = shownPresets.filter((p) => p.group === group);
+            return (
+              presets.length > 0 && (
+                <Folder key={group} name={group} count={presets.length} nested forceOpen={search.trim() !== ''}>
+                  {presets.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      draggable
+                      className={NESTED_ROW}
+                      title={`Hear ${preset.name}, or drag it onto the playlist or piano roll`}
+                      onDragStart={(e) => dragSound(e.dataTransfer, { kind: 'preset', id: preset.id })}
+                      onClick={() => onPreviewPreset(preset)}
+                    >
+                      <span className="truncate">{preset.name}</span>
+                    </button>
+                  ))}
+                </Folder>
+              )
+            );
+          })}
         </Folder>
         <Folder name="Samples" count={shownDrums.length}>
           {shownDrums.map(({ id, label, sampleUrl }) => (
